@@ -32,7 +32,7 @@ function createWindow() {
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen());
   });
-  win.loadURL('app://game/index.html');
+  win.loadURL('app://game/index.html' + (process.argv.includes('--game-debug') ? '?debug' : ''));
 }
 
 app.whenReady().then(() => {

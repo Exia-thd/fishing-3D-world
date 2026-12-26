@@ -118,7 +118,7 @@ export class PatrolGuardSystem {
       const hears = !crouching && dist < Math.min(9, noiseM * 0.6);
       if (g.sees) {
         this.seenNow = true;
-        rate = Math.max(rate, 0.62 * Math.max(0.3, 1.35 - dist / range) * suspicion * (0.55 + 0.45 * light01));
+        rate = Math.max(rate, 0.38 * Math.max(0.3, 1.35 - dist / range) * suspicion * (0.55 + 0.45 * light01));
         g.lastSeen.copy(player);
       } else if (hears) { rate = Math.max(rate, 0.12); g.lastSeen.copy(player); }
 

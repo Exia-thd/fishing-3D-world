@@ -2,6 +2,17 @@
 
 Ngày khảo sát: 2026-12-26. Đối tượng: bản đang chơi được `desktop-playable` (Three.js 0.172 + Electron), chạy thật trên GTX 970M ở 1480×900, qua đủ 12 biome.
 
+## 0. Tình trạng (2026-12-26)
+
+Đã làm trên nhánh `feat/upgrade`, bản 6.0.0. Các mục 1–6 bên dưới là bản khảo sát ban đầu, giữ nguyên để đối chiếu.
+
+| Phase | Tình trạng |
+|---|---|
+| 0–2 | Xong. Các build cũ chưa xóa vì chưa có đồng ý |
+| 3 | Xong. Nhân vật lấy từ Microsoft Rocketbox (MIT), cá dựng bằng code, không dùng model cá Sketchfab |
+| 4 | Xong, cả 12 vùng thay vì 3. Cảnh dựng bằng code cộng Poly Haven, không dùng các model cảnh Sketchfab đã đề xuất |
+| 5 | Xong cửa hàng, cấp, nhiệm vụ, sổ cá, bảo vệ, đóng gói. **Chưa làm:** nét riêng cho từng bản đồ trong 100 bản đồ, nén texture KTX2 |
+
 ## 1. Kết luận
 
 - Game không crash và FPS ổn (khoảng 55–100). Cái hỏng là **vòng lặp câu cá, lưu game, nhân vật và cảnh**.

@@ -534,7 +534,7 @@ export class WorldSceneBuilder {
     for (const [x, z, r, h] of [[-70, 130, 16, 22], [50, 160, 22, 30], [10, 210, 13, 15], [110, 120, 14, 19]]) {
       const g = new THREE.IcosahedronGeometry(1, 3), p = g.attributes.position;
       for (let i = 0; i < p.count; i++) { const X = p.getX(i), Y = p.getY(i), Z = p.getZ(i), k = 0.7 + 0.55 * noise2(X * 1.7 + x, Z * 1.7 + Y); p.setXYZ(i, X * k * r, (Math.max(Y, -0.3) * k + 0.1) * h, Z * k * r); }
-      const G2 = g.toNonIndexed(); G2.computeVertexNormals(); const k = new Kit(); k.add(G2, 'plain', 0xcfe6f4); this.finish(k, x, 0, z, 0, 0, false);
+      const G2 = g.index ? g.toNonIndexed() : g; G2.computeVertexNormals(); const k = new Kit(); k.add(G2, 'plain', 0xcfe6f4); this.finish(k, x, 0, z, 0, 0, false);
     }
     const t = new Kit(); leu(t, 0xd8602c); this.finish(t, -9, 0.27, -4, 0.5); this.solid(-9, -4, 1, 0, 1.8);
     const h = new Kit(); nhaGo(h, 2.6, 3, 0x9a4a34, 0x5a6268); this.finish(h, 11, 0.36, -5, -0.3); this.wall(11, -5, 2.6, 3, -0.3, 0, 4);

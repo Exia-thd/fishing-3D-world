@@ -1,5 +1,7 @@
 # PROJECT ABYSSAL HORIZON — Master Architecture & Engineering Rules (Unity 6 HDRP)
 
+> **Current state:** the playable version is `desktop-playable` (Three.js + Electron); the Unity project is paused. The rules below describe the Unity design. For Three.js work: run `npm test` and `npm run test:e2e` in `desktop-playable`, keep 60+ FPS at 1480x900 on a GTX 970M, use `WebGLRenderer`, and log every shipped asset in `ASSET_LICENSES.csv`.
+
 ## Role & Project Identity
 **PROJECT ABYSSAL HORIZON** is a hyper-realistic, photorealistic 3D third-person open-world fishing simulator built on **Unity 6 (6000.1+ HDRP)** targeting **100 real-world-inspired maps across 12 Master Biomes**, **250+ biologically accurate fish species (IGFA-calibrated)**, and **server-authoritative co-op multiplayer**.
 

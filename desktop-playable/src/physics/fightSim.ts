@@ -250,7 +250,7 @@ export class FightSim {
     if (this.lineOutM >= tackle.lineCapacityM - 0.5) return (this.end = 'spooled');
     if (this.slackSec > 2.2 && this.rng() < 0.35 * dt) return (this.end = 'spit');
 
-    this.landable = this.stamina01 < 0.22 && (hd < 5 || (this.beached && hd < 16));
+    this.landable = this.stamina01 < 0.22 && (hd < 5 || (this.beached && hd < 30));
     return 'none';
   }
 }

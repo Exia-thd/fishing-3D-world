@@ -315,7 +315,7 @@ async function bootstrap() {
   }
 
   if (new URLSearchParams(location.search).has('debug')) {
-    Object.assign(window, { __g: { THREE, renderer, scene, camera, physics, eco, world, fishSys, angler, guards, prog, store, sonar, maps, species, loadMap, travel, assets, keys, menus, hud, step, draw, finishCatch, fps: () => fps, res: () => res, ready: () => !loading } });
+    Object.assign(window, { __g: { THREE, renderer, scene, camera, physics, eco, world, fishSys, angler, guards, prog, store, sonar, maps, species, loadMap, travel, assets, keys, mouse, pressed, menus, hud, step, draw, finishCatch, fps: () => fps, res: () => res, ready: () => !loading } });
   }
 
   hud.load(current.displayNameVI, 55);
