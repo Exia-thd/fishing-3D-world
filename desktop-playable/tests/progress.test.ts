@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import bundle from '../../Assets/Resources/Data/fish_species_250.json';
 import type { SpeciesRecord } from '../src/data/dataLoader';
-import { freshSave, SaveStore } from '../src/save/saveStore';
+import { freshSave, parseSave, SaveStore } from '../src/save/saveStore';
 import { buildLoadouts, LURE_SHOP } from '../src/progress/catalog';
-import { Progression, questsFor } from '../src/progress/progression';
+import { isNight, Progression, questsFor, quotaFor } from '../src/progress/progression';
 import type { CatchRecord } from '../src/ecosystem/ecosystem';
 
 const species = bundle.species as unknown as SpeciesRecord[];
@@ -11,31 +11,75 @@ const store = () => ({ data: freshSave(), touch() {}, flush() {} }) as unknown a
 const rec = (i: number, kg: number): CatchRecord => ({ species: species[i], weightKg: kg, lengthCm: 50, morph: 'Normal', isIGFATrophy: false, circleHookBonus: false, mapName: 'x', timeStr: 't' });
 
 describe('tiến trình', () => {
-  it('nhiệm vụ đổi theo ngày và giữ nguyên trong ngày', () => {
-    expect(questsFor('2026-12-26')).toEqual(questsFor('2026-12-26'));
-    const sets = new Set(Array.from({ length: 14 }, (_, i) => questsFor(`2026-12-${i + 10}`).map(q => q.id).join()));
-    expect(sets.size).toBeGreaterThan(8);
-    let day = new Date(2026, 11, 26);
-    const s = store(), p = new Progression(s, () => day);
+  it('việc phụ đổi theo đêm và giữ nguyên trong đêm', () => {
+    expect(questsFor('dem-3')).toEqual(questsFor('dem-3'));
+    expect(questsFor('dem-3')).toHaveLength(2);
+    expect(new Set(Array.from({ length: 14 }, (_, i) => questsFor(`dem-${i}`).map(q => q.id).join())).size).toBeGreaterThan(8);
+    const s = store(), p = new Progression(s);
     s.data.quests[0].progress = 1;
-    expect(p.refreshDaily()).toBe(false);
-    day = new Date(2026, 11, 27);
-    expect(p.refreshDaily()).toBe(true);
+    expect(p.refreshQuests()).toBe(false);
+    p.startNight();
     expect(s.data.quests.every(q => q.progress === 0)).toBe(true);
   });
-  it('giỏ cá: bán được tiền, bị bắt thì mất', () => {
+  it('giỏ cá: bán được tiền và tính vào chỉ tiêu, bị bắt thì mất', () => {
     const p = new Progression(store());
-    const c0 = p.state.cashVnd;
-    p.recordCatch(rec(0, 10), 'MAP_001', false); p.keepFish(rec(0, 10));
-    const v = p.basketValue;
+    p.keepFish(rec(0, 10));
+    const v = p.basketValue, before = p.state.cashVnd;
     expect(v).toBeGreaterThan(200000);
-    expect(p.state.cashVnd).toBeGreaterThanOrEqual(c0);
-    const before = p.state.cashVnd;
-    expect(p.sellBasket()).toBe(v);
-    expect(p.state.cashVnd).toBe(before + v);
+    expect(p.sellBasket(2)).toBe(v * 2);
+    expect(p.state.cashVnd).toBe(before + v * 2);
+    expect(p.state.night.delivered).toBe(v * 2);
     p.keepFish(rec(1, 5));
-    expect(p.caught()).toEqual({ fine: 300000, lost: 1 });
+    p.state.cashVnd = 100000; expect(p.fine).toBe(100000);
+    p.state.cashVnd = 1500000; expect(p.fine).toBe(300000);
+    p.state.cashVnd = 1e9; expect(p.fine).toBe(2000000);
+    p.state.cashVnd = 8000000;
+    expect(p.caught()).toEqual({ fine: 800000, lost: 1 });
     expect(p.state.basket).toHaveLength(0);
+    expect(p.canBeg).toBe(true);
+    expect(p.caught(false).fine).toBe(0);
+    expect(p.canBeg).toBe(false);
+  });
+  it('chỉ tiêu theo cấp và giờ đêm', () => {
+    expect([1, 2, 17, 40].map(quotaFor)).toEqual([800000, 1000000, 4000000, 4000000]);
+    expect([5.9, 6, 12, 17.9, 18, 23].map(isNight)).toEqual([true, false, false, false, true, true]);
+  });
+  it('hụt ba đêm liền: nợ, giữ cần, màn phạt; không mất cấp, sổ cá hay đồ đã mua', () => {
+    const p = new Progression(store()), s = p.state;
+    s.level = 5; s.upgrades.line[1] = 2; s.records.x = { count: 1, bestKg: 1, bestCm: 1, mapName: '', firstAt: '' }; s.visitedMaps = ['a', 'b']; s.ownedLures = ['texas']; s.heat = { m: 2 };
+    const keep = () => JSON.stringify([s.level, s.upgrades, s.records, s.visitedMaps, s.ownedLures]), k0 = keep();
+    p.startNight(); s.night.delivered = 600000;
+    expect(p.endNight()).toMatchObject({ ok: false, added: 1200000, debt: 1200000, misses: 1, held: -1, penalty: false });
+    expect(s.heat.m).toBe(1);
+    p.startNight(); expect(p.endNight()).toMatchObject({ misses: 2, held: 1, penalty: false });
+    p.startNight(); expect(p.endNight()).toMatchObject({ misses: 3, penalty: true });
+    expect(keep()).toBe(k0);
+    p.labourDone();
+    expect([s.debt, s.misses, s.heldSlot, s.penalty]).toEqual([0, 0, -1, '']);
+  });
+  it('đủ chỉ tiêu thì xoá chuỗi hụt, trả đủ nợ thì lấy lại cần', () => {
+    const p = new Progression(store()), s = p.state;
+    s.misses = 2; s.debt = 1000000; s.heldSlot = 3; s.cashVnd = 400000;
+    p.startNight(); s.night.delivered = s.night.quota;
+    expect(p.endNight()).toMatchObject({ ok: true, added: 0, misses: 0, held: 3 });
+    expect(p.payDebt()).toBe(400000); expect(s.heldSlot).toBe(3);
+    s.cashVnd = 5000000; expect(p.payDebt()).toBe(600000);
+    expect([s.debt, s.heldSlot, s.cashVnd]).toEqual([0, -1, 4400000]);
+  });
+  it('chuyến trả nợ chỉ cho đồ cơ bản, thua cũng không mất nâng cấp', () => {
+    const s = freshSave(), base = buildLoadouts(s)[0].line.breakingKg; s.upgrades.line[0] = 3;
+    expect(buildLoadouts(s, true)[0].line.breakingKg).toBeCloseTo(base);
+    expect(buildLoadouts(s)[0].line.breakingKg).toBeGreaterThan(base * 1.4);
+  });
+  it('đọc file lưu 7.0 không mất gì, trường mới có mặc định, trường hỏng thì bỏ', () => {
+    const old = { version: 2, cashVnd: 7654321, xp: 50, level: 9, totalCaught: 80, visitedMaps: ['MAP_001', 'MAP_007'], questDay: '2026-12-26', quests: [], records: { a: { count: 2, bestKg: 3, bestCm: 4, mapName: 'm', firstAt: 't' } }, basket: [{ speciesId: 'a', weightKg: 2, lengthCm: 40, morph: 'Normal', valueVnd: 9 }], upgrades: { rod: [3, 0, 1, 0], reel: [1, 0, 0, 0], line: [2, 0, 0, 0] }, ownedLures: ['texas'], slotLure: ['texas', '', '', ''], lastMapId: 'MAP_007', coach: { cast: 3 }, lossStreak: 1, settings: { fov: 80, freeRoam: true } };
+    const s = parseSave(JSON.stringify(old));
+    expect(s).toMatchObject({ ...old, questDay: '2026-12-26' });
+    expect(s).toMatchObject({ debt: 0, misses: 0, heldSlot: -1, penalty: '', heat: {}, stash: {}, hunted: '', night: { active: false } });
+    expect(s.settings.relaxed).toBe(false);
+    const bad = parseSave(JSON.stringify({ ...old, heat: { a: 'x', b: 99 }, stash: { a: 5 }, night: 'hỏng', penalty: 'gì đó', heldSlot: 77, clock: NaN, debt: -4 }));
+    expect(bad).toMatchObject({ cashVnd: 7654321, heat: { b: 3 }, stash: {}, penalty: '', heldSlot: 3, debt: 0 });
+    expect(parseSave(JSON.stringify(s))).toEqual(s);
   });
   it('ghi kỷ lục cá nhân', () => {
     const p = new Progression(store());

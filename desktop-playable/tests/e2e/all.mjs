@@ -9,17 +9,17 @@ if (!process.env.GAME_URL && !(await up())) {
   for (let i = 0; i < 60 && !(await up()); i++) await new Promise(r => setTimeout(r, 500));
 }
 const run = ([f, ...a]) => new Promise(done => {
-  const c = spawn(process.execPath, [path.join(import.meta.dirname, f), ...a], { cwd: root }); let out = '';
+  const c = spawn(process.execPath, [path.join(import.meta.dirname, f), ...a], { cwd: root, env: { HAN: '150000', ...process.env } }); let out = '';
   c.stdout.on('data', d => out += d); c.stderr.on('data', d => out += d);
   c.on('exit', code => { console.log(`${code ? 'HỎNG' : 'ĐẠT '} ${f} ${a.join(' ')}`); if (code) console.log(out); done(code ? 1 : 0); });
 });
+const P = 12, map = i => ['maps.mjs', String(i), String(P)], chase = (...b) => ['chase.mjs', b.join(','), '10'];
 const waves = [
-  [['feel.mjs']],
-  [['guards.mjs'], ['catch.mjs'], ['leak.mjs']],
-  [['rhythm.mjs'], ['fightcam.mjs']],
-  [['maps.mjs', '1', '6']], [['maps.mjs', '2', '6']],
-  [['maps.mjs', '3', '6']], [['maps.mjs', '4', '6']],
-  [['maps.mjs', '5', '6']], [['maps.mjs', '6', '6']],
+  [['feel.mjs']], [['heist.mjs']],
+  [['guards.mjs'], ['catch.mjs'], ['pursuit.mjs']],
+  [['leak.mjs'], ['rhythm.mjs'], ['fightcam.mjs']],
+  ...Array.from({ length: P / 2 }, (_, i) => [map(i * 2 + 1), map(i * 2 + 2)]),
+  ...['SEAsiaMekong NordicFjord', 'UrbanHarbor ArcticIceTundra', 'AmazonCongo SurfAndRock', 'AlpineMountainStream MangroveEstuary', 'EuropeanCarpRiver TropicalCoralReef', 'NorthAmericaTemperate'].map(l => l.split(' ').map(b => chase(b))),
   [['electron-save.mjs'], ['bot.mjs', 'SEAsiaMekong,NorthAmericaTemperate', '200'], ['bot.mjs', 'ArcticIceTundra,AmazonCongo', '200']],
   [['bot.mjs', 'AlpineMountainStream,MangroveEstuary', '200'], ['bot.mjs', 'EuropeanCarpRiver,OffshorePelagic', '200'], ['bot.mjs', 'TropicalCoralReef,SurfAndRock', '200']],
   [['bot.mjs', 'NordicFjord', '200'], ['bot.mjs', 'UrbanHarbor', '200']],

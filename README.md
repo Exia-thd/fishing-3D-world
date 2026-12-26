@@ -1,12 +1,22 @@
 # Câu cá 3D
 
-Game câu cá góc nhìn thứ ba: 100 bản đồ thuộc 12 vùng sinh thái, cá có hành vi và dáng thân theo loài, dòng cá mô phỏng ở 120 Hz, có bảo vệ tuần tra.
+Game câu cá góc nhìn thứ ba: 100 bản đồ thuộc 12 vùng sinh thái, cá có hành vi và dáng thân theo loài, dòng cá mô phỏng ở 120 Hz, có bảo vệ, drone và ca nô rượt đuổi.
 
 Bản chính là `desktop-playable` (Three.js + Electron). Bản Unity trong `Assets/` đang tạm dừng, xem [docs/UNITY.md](docs/UNITY.md).
 
 ## Chơi
 
-Mở `release-win-x64\v7.0.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+Mở `release-win-x64\v8.0.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+
+## Một chuyến câu trộm
+
+Vào bờ, câu, rồi mang cá ra một trong bốn lối thoát mới bán được. Mỗi chuyến có một lối bị canh. Bản đồ giấy (`M`) ghi lối thoát, chỗ nấp và hốc giấu cá.
+
+- **Bảo vệ** nhìn thấy, nghe thấy, gọi bộ đàm, chạy chặn đầu và lục chỗ nấp quanh nơi mất dấu. Họ không biết vị trí của bạn nếu không thấy và không nghe.
+- **Trốn:** khuất mắt họ, chạy thêm một đoạn rồi mới chui vào ống cống, gầm sàn, thuyền úp, hoặc cúi trong bụi rậm. Có người lục thì giữ `Space` nín thở.
+- **Drone** soi dọc bờ, ban đêm thấy thân nhiệt xuyên bụi rậm; mái che, tán cây và lặn thì nó không thấy. **Ca nô** không vào được chỗ cạn.
+- **Bị níu áo** thì đập `E` để giằng ra, mỗi chuyến một lần. Quẳng bao cá (`Z`) giữ chân người đuổi, ném đá (`R`) dụ họ đi chỗ khác.
+- **Mỗi đêm một chỉ tiêu** (18:00 tới 6:00, giờ trong game). Hụt thì nợ, hụt hai đêm liền bị giữ một bộ cần, ba đêm liền vào màn phạt: lao động công ích hoặc chuyến trả nợ. Không bao giờ mất cấp, sổ cá, bản đồ hay đồ đã mua. Không thích thì bật "Câu thong thả" trong Cài đặt.
 
 ## Rê mồi
 
@@ -18,14 +28,15 @@ Khi dòng, cá ra dấu khoảng 0,7 giây trước khi phóng chạy, đổi h�
 
 | Phím | Tác dụng |
 |---|---|
-| `W A S D`, `Space` | Đi, nhảy |
+| `W A S D`, `Space` | Đi, nhảy; ra chỗ sâu thì bơi; đang nấp thì `Space` là nín thở |
 | `Shift` | Giữ để chạy, bấm đúp để lộn |
-| `C` | Cúi, đi êm và khó bị thấy |
+| `C` | Cúi, đi êm và khó bị thấy; đang bơi thì lặn |
 | `X` | Cất hoặc rút cần |
 | Chuột trái | Giữ rồi thả để ném; giữ để thu dây |
 | Chuột phải | Nhấp mồi, giật đóng lưỡi, ghì cần |
 | `A` / `D` khi dòng cá | Ghì cần ngược hướng cá |
-| `E` | Đỡ cú lắc đầu, vớt cá |
+| `E` | Đỡ cú lắc đầu, vớt cá, chui nấp, lên xuồng, giấu cá; giữ để thoát |
+| `Z` / `R` | Quẳng bao cá, ném đá |
 | Lăn chuột | Tăng giảm côn máy |
 | `1`–`4` | Đổi bộ cần |
 | `L` / `V` / `K` / `[` `]` | Sonar: bật, đổi chế độ, khoá chỗ, đổi tầm quét |
@@ -43,8 +54,9 @@ Chạy trong `desktop-playable`:
 | `npm run assets` | Tải model và texture CC0 (Poly Haven) không nằm trong git, rồi nén mọi ảnh sang KTX2 vào `public/assets/gpu`. Phải chạy một lần sau khi clone |
 | `npm run dev` | Chạy ở http://localhost:4200, thêm `?debug` để mở `window.__g` |
 | `npm test` | Test vật lý, cá, tiến trình |
-| `npm run test:e2e` | Chơi thử tự động trong Chrome thật, cần khoảng 9 phút |
+| `npm run test:e2e` | Chơi thử tự động trong Chrome thật, cần khoảng 15 phút |
 | `node tests/e2e/atlas.mjs <ra.jpg> 1 12` | Chụp nhiều bản đồ ghép thành một tấm để soi hình |
+| `node tests/e2e/chase.mjs SEAsiaMekong 20` | Bot rượt đuổi: đếm tỉ lệ bị tóm và thoát |
 | `node tests/e2e/pace.mjs MAP_001,MAP_028` | Đo phân bố thời gian khung hình khi đang chơi |
 | `npm run pack:win` | Đóng gói exe vào `release-win-x64/v<phiên bản>` |
 

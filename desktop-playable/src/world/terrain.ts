@@ -15,6 +15,24 @@ export function fbm(x: number, z: number, oct = 4): number {
 }
 const sm = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
+/** Vùng đi lại được của một bản đồ, tính bằng mét. */
+export interface Extent { minX: number; maxX: number; minZ: number; maxZ: number }
+export function extentOf(biome: string, shape: TerrainShape): Extent {
+  const e = (hx: number, minZ: number, maxZ: number): Extent => ({ minX: -hx, maxX: hx, minZ, maxZ });
+  switch (biome) {
+    case 'OffshorePelagic': return e(60, -40, 60);
+    case 'UrbanHarbor': return e(190, -70, 130);
+    case 'AlpineMountainStream': return e(76, -84, 170);
+    case 'NordicFjord': return e(120, -96, 130);
+    case 'ArcticIceTundra': return e(190, -92, 110);
+    case 'SurfAndRock': return e(250, -96, 130);
+    case 'TropicalCoralReef': return e(250, -80, 210);
+    default: return e(300, -100, Math.min(300, (shape.width ?? 182) + 60));
+  }
+}
+/** Sau lưng chỗ câu là một dải đất thoải để đi lại, rồi mới tới đồi dốc. */
+const inland = (d: number) => (d < 18 ? d : d < 95 ? 18 + (d - 18) * 0.22 : 34.94 + (d - 95));
+
 /** Mép nước (z) theo x: dương là nước lấn vào bờ. Mỗi kiểu địa hình một dáng bờ riêng. */
 export function analyticHeight(biome: string, x: number, z: number, seed: number, maxDepth: number, shape: TerrainShape = NO_SHAPE): number {
   let h = baseHeight(biome, x, z, seed, maxDepth, shape);
@@ -45,7 +63,7 @@ function baseHeight(biome: string, x: number, z: number, seed: number, maxDepth:
       const d = Math.abs(x - c);
       const behind = Math.max(0, -z - 1.5);
       const bed = -(0.5 + (1 - Math.min(1, d / w)) * (2.6 + 2.4 * noise2(x * 0.09, z * 0.07 + s))) + fine;
-      const bank = (d - w) * 0.16 + Math.pow(Math.max(0, d - w - 7), 1.28) * 0.42 * rel + n * Math.min(4, d * 0.09);
+      const bank = (d - w) * 0.16 + Math.pow(Math.max(0, inland(Math.max(0, d - w + 9)) - 16), 1.28) * 0.42 * rel + n * Math.min(4, d * 0.09);
       const river = d < w ? bed : bank;
       const entry = behind * 0.13 + n * 0.5 + fine + Math.max(0, d - 20) * 0.35 * rel;
       const h = z < -1.5 ? Math.max(river, 0) * sm(0, 14, behind) * 0.4 + entry + 0.15 : river + sm(6, -1.5, z) * Math.max(0, 0.25 - river) * sm(-1.4, 5.5, 4 - z);
@@ -54,25 +72,25 @@ function baseHeight(biome: string, x: number, z: number, seed: number, maxDepth:
     case 'SurfAndRock': {
       if (shape.coast === 'beach') { // bãi cát dài thẳng, có rãnh sâu ngoài doi cát
         const p = 2 - z + n * 1.6;
-        return p > 0 ? Math.min(7, p * 0.085 + Math.pow(Math.max(0, p - 14), 1.3) * 0.06 + n * Math.min(1, p * 0.05)) : Math.max(-maxDepth, p * 0.17 - 0.1 + 0.9 * sm(16, 26, -p) * sm(40, 30, -p)) + fine * 0.4;
+        return p > 0 ? Math.min(7, p * 0.085 + Math.pow(Math.max(0, inland(p) - 14), 1.3) * 0.06 + n * Math.min(1, p * 0.05)) : Math.max(-maxDepth, p * 0.17 - 0.1 + 0.9 * sm(16, 26, -p) * sm(40, 30, -p)) + fine * 0.4;
       }
       const p = Math.exp(-Math.pow(x / 20, 2)) * 15 - z + n * 3.4;
-      if (p > 0) return Math.min(15, p * 0.23 + Math.pow(p, 1.4) * 0.012) + fine * Math.min(1, p) * 1.6;
+      if (p > 0) return Math.min(15, inland(p) * 0.23 + Math.pow(inland(p), 1.4) * 0.012) + fine * Math.min(1, p) * 1.6;
       return Math.max(-maxDepth, p * 0.3 - 0.15) + fine;
     }
     case 'ArcticIceTundra':
-      if (z < -4) return Math.min(38, (-4 - z) * 0.17 + 0.25 + Math.max(0, -z - 32) * 0.4) + n * 1.2 * sm(-4, -16, z) + fine * 0.3;
+      if (z < -4) return Math.min(38, inland(-4 - z) * 0.17 + 0.25 + Math.max(0, inland(-z) - 32) * 0.4) + n * 1.2 * sm(-4, -16, z) + fine * 0.3;
       return Math.max(-maxDepth, -2.6 - (z + 4) * 0.2) + n + Math.max(0, z - 170) * 0.35;
     case 'NordicFjord': {
       const shore = n * 3, d = z - shore;
-      const wall = Math.pow(Math.max(0, Math.abs(x) - 34), 1.18) * 0.72 * rel * (0.75 + 0.6 * noise2(z * 0.02 + s, x * 0.004));
+      const wall = Math.pow(Math.max(0, Math.abs(x) - 34 - 66 * sm(75, 15, z)), 1.18) * 0.72 * rel * (0.75 + 0.6 * noise2(z * 0.02 + s, x * 0.004));
       const crag = (fbm(x * 0.06, z * 0.06 + s, 5) - 0.45) * Math.min(18, wall * 0.5);
-      if (d < 0) return Math.min(110, -d * 0.2 + Math.max(0, -d - 26) * 0.55 + wall * 0.9 + crag) + fine + 0.1;
+      if (d < 0) return Math.min(110, inland(-d) * 0.2 + Math.max(0, inland(-d) - 26) * 0.55 + wall * 0.9 + crag) + fine + 0.1;
       return Math.min(130, Math.max(-maxDepth, -0.3 - d * 0.42) + wall * 1.1 + crag + 0) + Math.min(1, Math.max(0, z - 215) / 90) * (22 + 95 * noise2(x * 0.011 + s, z * 0.009)) * rel;
     }
     case 'TropicalCoralReef': {
-      const bay = Math.pow(x / 46, 2) * 13 - 2 + n * 2.2, d = z - bay;
-      if (d < 0) return Math.min(shape.reef === 'sand' ? 2.6 : 26, -d * 0.12 + Math.pow(Math.max(0, -d - 13), 1.25) * 0.24) + n * Math.min(1.4, -d * 0.05) + fine * 0.3 * Math.min(1, -d * 0.2);
+      const ax = Math.abs(x), bay = Math.pow(Math.min(ax, 70) / 46, 2) * 13 + Math.max(0, ax - 70) * 0.22 - 2 + n * 2.2, d = z - bay;
+      if (d < 0) return Math.min(shape.reef === 'sand' ? 2.6 : 26, -d * 0.05 + inland(-d) * 0.07 + Math.pow(Math.max(0, inland(-d) - 13), 1.25) * 0.24) + n * Math.min(1.4, -d * 0.05) + fine * 0.3 * Math.min(1, -d * 0.2);
       const reef = sm(12, 24, d) * sm(48, 34, d) * 2.2 * noise2(x * 0.12, z * 0.12);
       return -Math.min(maxDepth, d * 0.115 + Math.pow(Math.max(0, d - 26), 1.3) * 0.07) + reef + fine * 0.6 * sm(1, 6, d);
     }
@@ -81,12 +99,12 @@ function baseHeight(biome: string, x: number, z: number, seed: number, maxDepth:
   const flat = biome === 'MangroveEstuary' || biome === 'SEAsiaMekong';
   const shore = Math.sin(x * 0.05 + s) * 4.6 + Math.cos(x * 0.105 - s) * 2.2 + n * 2.2, d = z - shore;
   let h: number;
-  if (d < 0) h = Math.min(30, -d * (flat ? 0.085 : 0.12) + Math.pow(Math.max(0, -d - 18), 1.3) * (flat ? 0.05 : 0.13)) + n * Math.min(1.5, -d * 0.07) + fine * Math.min(1, -d * 0.25);
+  if (d < 0) h = Math.min(30, inland(-d) * (flat ? 0.085 : 0.12) + Math.pow(Math.max(0, inland(-d) - 18), 1.3) * (flat ? 0.05 : 0.13)) + n * Math.min(1.5, -d * 0.07) + fine * Math.min(1, -d * 0.25);
   else {
     const shelf = d * 0.13 * (1 - sm(8, 16, d)) + 1.5 * sm(5, 15, d);
     h = -(shelf + sm(12, 46, d) * (maxDepth - 1.5) * (0.75 + 0.35 * noise2(x * 0.03 + s, z * 0.03))) + fine * 0.7 * sm(0.5, 5, d);
   }
-  const W = shape.width ?? 182, wob = Math.min(1, W / 182), far = z - (W + wob * (22 * Math.sin(x * 0.013 + s) + 14 * n)), side = Math.abs(x) - (Math.max(185, W * 0.85) + 20 * Math.sin(z * 0.02 + s));
+  const W = shape.width ?? 182, wob = Math.min(1, W / 182), far = z - (W + wob * (22 * Math.sin(x * 0.013 + s) + 14 * n)), side = Math.abs(x) - (Math.max(325, W * 0.85) + 20 * Math.sin(z * 0.02 + s));
   const rise = Math.max(far, side);
   const hill = rise > 0 ? Math.min(60 * Math.max(1, rel), rise * 0.2 * Math.min(1, rel) + rel * Math.pow(rise, 1.15) * (flat ? 0.05 : 0.16) * (0.5 + noise2(x * 0.012, z * 0.012 + s))) : rise * 0.16;
   return rise > -70 ? Math.max(h, hill) : h;
@@ -94,9 +112,13 @@ function baseHeight(biome: string, x: number, z: number, seed: number, maxDepth:
 
 /** Lưới độ cao nướng sẵn 1 m: tra cứu O(1) cho cá, vật lý, bảo vệ và camera. */
 export class HeightField {
-  public readonly x0 = -132; public readonly z0 = -72; public readonly w = 265; public readonly h = 257;
-  public data = new Float32Array(this.w * this.h);
-  constructor(private fn: (x: number, z: number) => number) { this.bake(); }
+  public readonly x0: number; public readonly z0: number; public readonly w: number; public readonly h: number;
+  public data: Float32Array<ArrayBuffer>;
+  constructor(private fn: (x: number, z: number) => number, e: Extent) {
+    this.x0 = e.minX - 24; this.z0 = e.minZ - 24; this.w = e.maxX - e.minX + 49; this.h = e.maxZ - e.minZ + 49;
+    this.data = new Float32Array(this.w * this.h);
+    this.bake();
+  }
   public bake() { for (let j = 0; j < this.h; j++) for (let i = 0; i < this.w; i++) this.data[j * this.w + i] = this.fn(this.x0 + i, this.z0 + j); }
   public sample(x: number, z: number): number {
     const fx = x - this.x0, fz = z - this.z0;
@@ -108,27 +130,72 @@ export class HeightField {
 
 export interface GroundSet { top: string; shore: string; bed: string; rock: string; scale: [number, number, number, number]; rockTint: number; topTint: number; shoreTint?: number }
 
-/** Lưới địa hình: dày quanh người chơi, thưa dần tới dãy đồi phía xa, trộn 4 lớp vật liệu. */
-export function buildTerrain(field: HeightField, set: GroundSet, tex: (n: string) => { map: THREE.Texture; normal: THREE.Texture }, opts: { rockAt: number; shoreTop: number; detail?: number }): THREE.Mesh {
-  const N = opts.detail ?? 230, g = new THREE.PlaneGeometry(2, 2, N, N).rotateX(-Math.PI / 2), p = g.attributes.position;
-  const warp = (v: number) => Math.sign(v) * (Math.abs(v) * 78 + Math.pow(Math.abs(v), 3) * 330);
-  for (let i = 0; i < p.count; i++) {
-    const x = warp(p.getX(i)), z = warp(p.getZ(i)) + 18;
-    p.setXYZ(i, x, field.sample(x, z), z);
+interface TerrainOpts { rockAt: number; shoreTop: number }
+/** Một mảnh lưới theo hai dãy toạ độ; pháp tuyến lấy thẳng từ trường độ cao nên các mảnh khớp sáng với nhau. */
+function patch(field: HeightField, xs: number[], zs: number[], opts: TerrainOpts, o: { skirt?: number; hole?: Extent; eps: number }): THREE.BufferGeometry {
+  const nx = xs.length, nz = zs.length, pos: number[] = [], nor: number[] = [], w: number[] = [], idx: number[] = [], e = o.eps;
+  const put = (x: number, z: number, drop: number) => {
+    const y = field.sample(x, z), gx = (field.sample(x + e, z) - field.sample(x - e, z)) / (2 * e), gz = (field.sample(x, z + e) - field.sample(x, z - e)) / (2 * e), l = Math.hypot(gx, 1, gz);
+    const j = (noise2(x * 0.22, z * 0.22) - 0.5) * 0.9, rock = sm(opts.rockAt - 0.1, opts.rockAt + 0.12, 1 - 1 / l + j * 0.1);
+    const top = sm(opts.shoreTop * 0.45, opts.shoreTop * 1.35, y + j * opts.shoreTop * 0.7), bed = sm(-0.25, -1.6, y + j * 0.4), rest = 1 - rock;
+    pos.push(x, y - drop, z); nor.push(-gx / l, 1 / l, -gz / l); w.push(rest * top, rest * (1 - top) * (1 - bed), rest * (1 - top) * bed, rock);
+  };
+  const inside = (x: number, z: number) => !!o.hole && x > o.hole.minX && x < o.hole.maxX && z > o.hole.minZ && z < o.hole.maxZ;
+  for (const z of zs) for (const x of xs) put(x, z, inside(x, z) ? 1.5 : 0);
+  for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
+    if (inside(xs[i], zs[j]) && inside(xs[i + 1], zs[j]) && inside(xs[i], zs[j + 1]) && inside(xs[i + 1], zs[j + 1])) continue;
+    const k = j * nx + i;
+    idx.push(k, k + nx, k + 1, k + 1, k + nx, k + nx + 1);
   }
-  g.computeVertexNormals();
-  g.deleteAttribute('uv');
-  const w = new Float32Array(p.count * 4), nm = g.attributes.normal;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const j = (noise2(x * 0.22, z * 0.22) - 0.5) * 0.9;
-    const rock = sm(opts.rockAt - 0.1, opts.rockAt + 0.12, 1 - nm.getY(i) + j * 0.1);
-    const top = sm(opts.shoreTop * 0.45, opts.shoreTop * 1.35, y + j * opts.shoreTop * 0.7);
-    const bed = sm(-0.25, -1.6, y + j * 0.4);
-    const rest = 1 - rock;
-    w.set([rest * top, rest * (1 - top) * (1 - bed), rest * (1 - top) * bed, rock], i * 4);
+  if (o.skirt) { // viền rủ xuống che khe hở giữa hai mức chi tiết
+    const ring: number[] = [];
+    for (let i = 0; i < nx; i++) ring.push(i);
+    for (let j = 1; j < nz; j++) ring.push(j * nx + nx - 1);
+    for (let i = nx - 2; i >= 0; i--) ring.push((nz - 1) * nx + i);
+    for (let j = nz - 2; j >= 0; j--) ring.push(j * nx);
+    const b0 = pos.length / 3;
+    for (const r of ring) put(pos[r * 3], pos[r * 3 + 2], o.skirt);
+    for (let i = 0; i < ring.length - 1; i++) idx.push(ring[i], ring[i + 1], b0 + i, ring[i + 1], b0 + i + 1, b0 + i);
   }
-  g.setAttribute('aW', new THREE.BufferAttribute(w, 4));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('aW', new THREE.Float32BufferAttribute(w, 4));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
+}
+const range = (a: number, b: number, n: number) => Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
+/** Dãy toạ độ: đều trong vùng chơi, giãn dần ra xa. */
+function spread(a: number, b: number, step: number, reach: number): number[] {
+  const mid = range(a, b, Math.max(1, Math.round((b - a) / step))), out = [0];
+  for (let d = 7, at = 0; at < reach; d *= 1.2) out.push((at += d));
+  return [...out.slice(1).reverse().map(v => a - v), ...mid, ...out.slice(1).map(v => b + v)];
+}
+
+export interface TerrainSet { group: THREE.Group; rough: THREE.Mesh; update(x: number, z: number): void; dispose(): void }
+/** Vùng chơi chia ô 64 m ba mức chi tiết; bên ngoài là một lưới thưa tới dãy đồi xa; bóng nước dùng một bản thô riêng. */
+export function buildTerrain(field: HeightField, e: Extent, set: GroundSet, tex: (n: string) => { map: THREE.Texture; normal: THREE.Texture }, opts: TerrainOpts): TerrainSet {
+  const mat = groundMaterial(set, tex), group = new THREE.Group(), cells: { x: number; z: number; r: number; lod: THREE.Mesh[] }[] = [];
+  const mesh = (g: THREE.BufferGeometry) => { const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.matrixAutoUpdate = false; return m; };
+  const nx = Math.max(1, Math.round((e.maxX - e.minX) / 64)), nz = Math.max(1, Math.round((e.maxZ - e.minZ) / 64)), sx = (e.maxX - e.minX) / nx, sz = (e.maxZ - e.minZ) / nz;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const x0 = e.minX + i * sx, z0 = e.minZ + j * sz;
+    const lod = [64, 22, 8].map((n, k) => { const m = mesh(patch(field, range(x0, x0 + sx, n), range(z0, z0 + sz, n), opts, { skirt: 0.5 + k * 0.9, eps: [0.8, 1.6, 4][k] })); m.visible = k === 2; group.add(m); return m; });
+    cells.push({ x: x0 + sx / 2, z: z0 + sz / 2, r: Math.hypot(sx, sz) / 2, lod });
+  }
+  const far = mesh(patch(field, spread(e.minX, e.maxX, 60, 380), spread(e.minZ, e.maxZ, 60, 380), opts, { hole: e, eps: 5 }));
+  group.add(far);
+  const rough = mesh(patch(field, spread(e.minX, e.maxX, 9, 380), spread(e.minZ, e.maxZ, 9, 380), opts, { eps: 5 }));
+  rough.receiveShadow = false;
+  return {
+    group, rough,
+    update(x, z) { for (const c of cells) { const d = Math.hypot(c.x - x, c.z - z) - c.r, k = d < 26 ? 0 : d < 110 ? 1 : 2; for (let i = 0; i < 3; i++) c.lod[i].visible = i === k; } },
+    dispose() { for (const c of cells) for (const m of c.lod) m.geometry.dispose(); far.geometry.dispose(); rough.geometry.dispose(); mat.dispose(); }
+  };
+}
+
+function groundMaterial(set: GroundSet, tex: (n: string) => { map: THREE.Texture; normal: THREE.Texture }): THREE.MeshStandardMaterial {
   const T = [set.top, set.shore, set.bed, set.rock].map(tex);
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0 });
   mat.onBeforeCompile = (sh) => {
@@ -167,8 +234,5 @@ export function buildTerrain(field: HeightField, set: GroundSet, tex: (n: string
         vec3 wn = normalize(vGN); vec3 tx = normalize(vec3(1,0,0) - wn*wn.x), tz = cross(tx, wn);
         normal = normalize((viewMatrix * vec4(normalize(wn*max(gNrm.z,0.25) + (tx*gNrm.x + tz*gNrm.y)*0.85), 0.0)).xyz);`);
   };
-  const m = new THREE.Mesh(g, mat);
-  m.receiveShadow = true;
-  m.matrixAutoUpdate = false;
-  return m;
+  return mat;
 }

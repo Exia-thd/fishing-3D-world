@@ -27,14 +27,14 @@ export const LURE_SHOP: LureOffer[] = [
 export type UpgradeKind = 'rod' | 'reel' | 'line';
 export const UPGRADE_LABEL: Record<UpgradeKind, string> = { rod: 'Thân cần', reel: 'Máy câu', line: 'Dây câu' };
 export const MAX_TIER = 3;
-const BASE_PRICE = [900000, 700000, 1600000, 2600000];
+export const BASE_PRICE = [900000, 700000, 1600000, 2600000];
 export const upgradePrice = (slot: number, kind: UpgradeKind, tier: number) =>
   Math.round((BASE_PRICE[slot] * (kind === 'line' ? 0.5 : 1) * [1, 2.6, 6.5][Math.min(2, tier)]) / 10000) * 10000;
 
 /** Dựng 4 bộ cần từ file lưu. Luôn tính lại từ bản gốc để nâng cấp không cộng dồn sai. */
-export function buildLoadouts(save: SaveData): TackleLoadout[] {
+export function buildLoadouts(save: SaveData, bare = false): TackleLoadout[] {
   return createDefaultSlots().map((s, i) => {
-    const { rod, reel, line } = save.upgrades;
+    const zero = [0, 0, 0, 0], { rod, reel, line } = bare ? { rod: zero, reel: zero, line: zero } : save.upgrades; // chuyến trả nợ chỉ được dùng đồ cơ bản
     s.rod.maxLoadKg *= 1 + 0.12 * rod[i];
     s.rod.baseEI *= 1 + 0.08 * rod[i];
     s.reel.maxBaseDragKg *= 1 + 0.15 * reel[i];
@@ -47,10 +47,11 @@ export function buildLoadouts(save: SaveData): TackleLoadout[] {
 }
 
 export function applyLoadouts(physics: FishingPhysicsEngine, save: SaveData) {
+  physics.lockedSlot = save.heldSlot;
   const dials = physics.slots.map(s => [s.reel.dragNormalized, s.reel.brakeDial]);
-  physics.slots = buildLoadouts(save);
+  physics.slots = buildLoadouts(save, save.penalty === 'heist');
   physics.slots.forEach((s, i) => { if (dials[i]) [s.reel.dragNormalized, s.reel.brakeDial] = dials[i]; });
-  if (physics.phase === 'Idle') physics.equipSlot(physics.activeSlotIdx, true);
+  if (physics.phase === 'Idle') physics.equipSlot(physics.activeSlotIdx === save.heldSlot ? (save.heldSlot === 0 ? 1 : 0) : physics.activeSlotIdx, true);
 }
 
 const BIOME_LEVEL: Record<string, number> = {

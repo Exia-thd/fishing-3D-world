@@ -174,10 +174,32 @@ export class FishingAudioSynth {
     this.tone('square', 620 + load01 * 260, 560 + load01 * 260, 0.03, 0, 0.055);
   }
 
+  // ───── Bên truy đuổi ─────
+  private hum: { o: OscillatorNode[]; g: GainNode; p: StereoPannerNode; f: BiquadFilterNode }[] = [];
+  private beatT = 0;
+  /** Tiếng rè của drone và tiếng máy ca nô: nghe được từ xa, lệch trái phải theo hướng. */
+  private engine(i: number, freqs: number[], type: OscillatorType, cut: number) {
+    if (this.hum[i] || !this.ctx) return this.hum[i]; const c = this.ctx, g = c.createGain(), p = c.createStereoPanner(), f = c.createBiquadFilter(); g.gain.value = 0; f.type = 'lowpass'; f.frequency.value = cut;
+    const o = freqs.map(q => { const s = c.createOscillator(); s.type = type; s.frequency.value = q; s.connect(f); s.start(); return s; }); f.connect(g); g.connect(p); p.connect(this.master!); return (this.hum[i] = { o, g, p, f });
+  }
+  public updatePursuit(dt: number, drone: { d: number; pan: number } | null, boat: { d: number; pan: number; v: number } | null, chase: boolean, near: number) {
+    if (!this.ctx) return; const t = this.ctx.currentTime;
+    const a = this.engine(0, [182, 187, 366], 'sawtooth', 1500), b = this.engine(1, [58, 61, 117], 'sawtooth', 420);
+    if (a) { a.g.gain.setTargetAtTime(drone ? 0.05 * Math.pow(Math.max(0, 1 - drone.d / 75), 1.6) : 0, t, 0.15); if (drone) { a.p.pan.setTargetAtTime(drone.pan * 0.8, t, 0.1); a.o[0].frequency.setTargetAtTime(182 + Math.sin(t * 5) * 5, t, 0.05); a.f.frequency.setTargetAtTime(700 + 1500 * Math.max(0, 1 - drone.d / 60), t, 0.2); } }
+    if (b) { b.g.gain.setTargetAtTime(boat ? 0.13 * Math.pow(Math.max(0, 1 - boat.d / 130), 1.5) : 0, t, 0.2); if (boat) { b.p.pan.setTargetAtTime(boat.pan * 0.8, t, 0.1); const k = 0.8 + boat.v * 0.09; b.o[0].frequency.setTargetAtTime(58 * k, t, 0.2); b.o[1].frequency.setTargetAtTime(61 * k, t, 0.2); b.o[2].frequency.setTargetAtTime(117 * k, t, 0.2); } }
+    if (chase) { this.beatT -= dt; if (this.beatT <= 0) { this.beatT = near < 10 ? 0.44 : near < 25 ? 0.6 : 0.8; const v = near < 25 ? 0.2 : 0.12; this.tone('sine', 72, 42, v, 0, 0.13); this.tone('sine', 62, 38, v * 0.7, 0.16, 0.14); } } else this.beatT = 0;
+  }
+  public playWhistle() { for (const at of [0, 0.42]) for (let i = 0; i < 6; i++) this.tone('sine', 2650 + (i % 2) * 190, 2700, 0.07, at + i * 0.045, 0.06); }
+  public playRadio() { this.burst(0.06, 3400, 1800, 0.12); for (let i = 0; i < 7; i++) this.tone('square', 320 + Math.random() * 240, 300 + Math.random() * 160, 0.012, 0.14 + i * 0.1, 0.07); this.tone('sine', 1500, 1500, 0.03, 0.92, 0.08); }
+  public playGrab() { this.burst(0.2, 900, 140, 0.22); this.tone('triangle', 150, 60, 0.2, 0, 0.2); }
+  public playFree() { this.burst(0.16, 1800, 300, 0.2); this.tone('triangle', 240, 480, 0.08, 0, 0.18); }
+  public playThrow() { this.burst(0.06, 900, 2200, 0.16); }
+  public playPick() { this.burst(0.08, 1300, 500, 0.08); this.tone('triangle', 260, 180, 0.05, 0.02, 0.06); }
+
   public silence() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    for (const g of [this.dcGain, this.water, this.wind, ...this.beds.values()]) g?.gain.setTargetAtTime(0, t, 0.1);
+    for (const g of [this.dcGain, this.water, this.wind, ...this.beds.values(), ...this.hum.map(h => h.g)]) g?.gain.setTargetAtTime(0, t, 0.1);
   }
   public playSplash(intensity = 1) {
     const big = Math.min(1.8, intensity);

@@ -1,0 +1,51 @@
+// Cơ chế câu trộm mới, bấm phím thật: thoát và bán, giấu cá, bơi lặn, xuồng, chui nấp, bị tóm, quẳng cá, ném đá, chốt sổ đêm, hai màn phạt, tắt game giữa lúc bị rượt.
+import { open, sleep } from './lib.mjs';
+const out = process.argv[2], { b, g, errors } = await open(), shot = async n => { if (out) await g.screenshot({ path: `${out}/h_${n}.jpg`, type: 'jpeg', quality: 86 }); };
+const ev = (f, ...a) => g.evaluate(f, ...a), res = {}, ok = (n, v) => { res[n] = !!v; console.log(v ? 'ĐẠT ' : 'HỎNG', n, v === true || v === false ? '' : JSON.stringify(v)); };
+const until = (f, ms = 6000, ...a) => g.waitForFunction(f, { timeout: ms, polling: 50 }, ...a).then(() => true, () => false), key = async (k, ms = 40) => { await g.keyboard.down(k); await sleep(ms); await g.keyboard.up(k); };
+const pick = async i => { await until(() => document.querySelector('#h-panel.on')); await key('Digit' + i); await sleep(150); };
+await ev(async () => { const G = __g; G.eco.timeOfDay = 20; G.watchClock(); const gt = G.guards.tick.bind(G.guards); G.freeze = on => { G.guards.tick = on ? () => { G.guards.seenNow = false; G.guards.nearestGuardDistM = 99; } : gt; }; G.freeze(true); G.fishOf = (n, kg) => Array.from({ length: n }, () => ({ speciesId: 'x', weightKg: kg, lengthCm: 60, morph: 'Normal', valueVnd: 400000 })); G.put = (x, z) => { G.angler.root.position.set(x, G.world.sampleSurfaceWithRocks(x, z), z); }; G.night0 = structuredClone(G.prog.state.night); });
+ok('18 giờ là mở đêm mới', await ev(() => __g.prog.state.night.active && __g.prog.state.night.quota === 800000));
+// thoát bằng lối thoát thì mới bán được
+await ev(() => { const G = __g, e = G.world.layout.exits[0]; G.prog.state.basket = G.fishOf(3, 4); G.put(e.x, e.z); }); await sleep(200); await shot('exit');
+const c0 = await ev(() => __g.prog.state.cashVnd); await g.keyboard.down('KeyE'); ok('giữ E thoát', await until(() => document.querySelector('#h-panel.on'))); await g.keyboard.up('KeyE'); await sleep(150); await shot('sold');
+ok('bán được và tính chỉ tiêu', await ev(c => { const s = __g.prog.state; return s.cashVnd === c + 1200000 && s.night.delivered === 1200000 && !s.basket.length; }, c0)); await pick(1);
+ok('về lại bến', await ev(() => __g.angler.root.position.distanceTo(__g.world.spawnPoint) < 2));
+// hốc giấu cá
+await ev(() => { const G = __g, s = G.world.layout.stashes[0]; G.prog.state.basket = G.fishOf(2, 3); G.put(s.x, s.z); }); await sleep(150); await key('KeyE'); await sleep(120); const hid = await ev(() => __g.prog.state.basket.length); await key('KeyE'); await sleep(120); ok('giấu rồi lấy lại cá', hid === 0 && await ev(() => __g.prog.state.basket.length === 2));
+// chui chỗ nấp, nín thở
+await ev(() => { const G = __g, h = G.world.layout.hides.find(q => q.kind === 'duct') ?? G.world.layout.hides.find(q => q.roof); G.put(h.ax, h.az); }); await sleep(200); await shot('hide0'); await key('KeyE'); await sleep(500); await shot('hidden');
+ok('chui vào chỗ nấp', await ev(() => !!__g.angler.hidden && !__g.angler.humanoid.root.visible)); await key('KeyE'); await sleep(150); ok('chui ra', await ev(() => !__g.angler.hidden && __g.angler.humanoid.root.visible));
+// bơi, lặn, lên bờ
+await ev(() => { const G = __g, s = G.world.spawnPoint; let z = s.z; while (G.world.sampleTerrainHeight(s.x + 9, z) > -1.6) z += 0.5; G.put(s.x + 9, z); G.angler.yaw = 0; G.angler.stamina = 100; }); await sleep(400); await g.keyboard.down('KeyW'); await sleep(900); await shot('swim'); ok('ra chỗ sâu thì bơi', await ev(() => __g.angler.swimming && __g.angler.root.position.y > -1.8)); await key('KeyC'); await sleep(900);
+ok('C là lặn', await ev(() => __g.angler.diving && __g.angler.breath01 < 0.98)); await key('KeyC'); await g.keyboard.up('KeyW');
+await ev(() => { __g.angler.yaw = Math.PI; }); await g.keyboard.down('KeyW'); ok('bơi vào bờ thì đứng dậy được', await until(() => !__g.angler.swimming, 14000)); await g.keyboard.up('KeyW');
+// xuồng
+ok('có xuồng', await ev(() => __g.trip.skiffs.length)); await ev(() => { const G = __g, s = G.trip.skiffs[0]; G.angler.root.position.set(s.x, Math.max(-1, G.world.sampleSurfaceWithRocks(s.x, s.z)), s.z); }); await sleep(150); await key('KeyE'); await sleep(200); const p0 = await ev(() => { const s = __g.angler.skiff; if (s) s.ry = 0; return s && [s.x, s.z]; }); await g.keyboard.down('KeyW'); await sleep(2600); await shot('skiff'); await g.keyboard.up('KeyW');
+ok('lái xuồng', p0 && await ev(p => Math.hypot(__g.angler.skiff.x - p[0], __g.angler.skiff.z - p[1]), p0) > 3); await key('KeyE'); await sleep(300); ok('rời xuồng', await ev(() => !__g.angler.skiff)); await ev(() => { __g.angler.resetPosition(); });
+// bị níu áo, đập E thoát ra
+await ev(() => { const G = __g; G.freeze(false); G.trip.begin(false); G.guards.stand(0); G.prog.state.basket = G.fishOf(2, 4); const q = G.guards.guards[0], p = G.world.spawnPoint; q.root.position.set(p.x + 1, p.y, p.z); G.guards.cooldown = 0; G.guards.grab('guard'); }); await sleep(120); await shot('mash');
+ok('bị níu thì có cơ hội giằng', await ev(() => !!__g.trip.mash && __g.angler.frozen)); for (let i = 0; i < 10; i++) await key('KeyE', 25); await sleep(150); ok('đập E thoát ra, vẫn còn cá', await ev(() => !__g.angler.frozen && !__g.trip.mash && __g.prog.state.basket.length === 2)); await sleep(900); await shot('chase');
+ok('bị đuổi thì khoá nghỉ và đi nơi khác', await ev(() => { const G = __g; G.menus.show('pause'); const d = document.querySelector('[data-a=rest]').disabled; G.menus.show('none'); return G.guards.alarmed && d; }));
+await key('KeyZ'); await sleep(200); ok('quẳng bao cá', await ev(() => !!__g.guards.sack && !__g.prog.state.basket.length && __g.angler.boostT > 0));
+// lần hai không giằng được nữa: bảng chọn, nộp phạt
+await ev(() => { const G = __g; G.prog.state.basket = G.fishOf(2, 4); G.prog.state.cashVnd = 9000000; G.angler.frozen = false; G.guards.cooldown = 0; G.guards.grab('guard'); }); await sleep(200); await shot('caught');
+ok('bảng bị tóm có 2 lựa chọn trở lên', await ev(() => document.querySelectorAll('#h-panel.on button').length >= 2)); await pick(1); ok('phạt 10% tiền mặt, mất cá', await ev(() => __g.prog.state.cashVnd === 8100000 && !__g.prog.state.basket.length && !__g.angler.frozen && !__g.guards.alarmed));
+// quẳng hết cá vùng chạy
+await ev(() => { const G = __g; G.trip.freed = true; G.prog.state.basket = G.fishOf(2, 4); G.guards.cooldown = 0; G.guards.grab('guard'); }); await sleep(150); await pick(2); ok('vùng chạy: mất cá, vùng nóng thêm', await ev(() => !__g.prog.state.basket.length && __g.prog.heatOf('MAP_001') === 1 && __g.angler.boostT > 3)); await ev(() => { __g.guards.stand(9); __g.freeze(true); });
+// ném đá dụ
+ok('ném đá có tiếng ở chỗ rơi', await ev(async () => { const G = __g, o = G.guards.noise; let r = null; G.guards.noise = (x, z, q) => { r = [x, z, q]; return 0; }; G.angler.resetPosition(); G.pressed.add('KeyR'); for (let i = 0; i < 100 && !r; i++) await new Promise(q => setTimeout(q, 30)); G.guards.noise = o; const p = G.angler.root.position; return r && r[2] === 15 && Math.hypot(r[0] - p.x, r[1] - p.z) > 6; }));
+// chốt sổ: hụt ba đêm liền thì vào màn phạt
+const dawn = async () => { await ev(() => { const G = __g; G.eco.timeOfDay = 18.2; G.prog.state.night.active = false; G.watchClock(); G.eco.timeOfDay = 5.99; }); await until(() => document.querySelector('#h-panel.on'), 9000); await sleep(100); };
+await ev(() => { const s = __g.prog.state; s.night.delivered = 0; s.night.active = false; s.misses = 0; s.debt = 0; s.heldSlot = -1; s.penalty = ''; s.upgrades.rod[0] = 2; }); await dawn(); await shot('dawn'); ok('hụt đêm một: nợ thêm 20%', await ev(() => __g.prog.state.debt === Math.round(__g.prog.state.night.quota * 1.2) && __g.prog.state.misses === 1)); await pick(1);
+await dawn(); ok('hụt đêm hai: giữ bộ cần xịn nhất', await ev(() => __g.prog.state.heldSlot === 0 && __g.physics.lockedSlot === 0 && __g.physics.activeSlotIdx !== 0)); await pick(1); await dawn(); await pick(1); await sleep(200); await shot('penalty'); ok('hụt đêm ba: bảng chọn cách trả nợ', await ev(() => __g.prog.state.penalty === 'choose' && document.querySelectorAll('#h-panel.on button').length === 2));
+await pick(1); await until(() => __g.ready() && __g.trip.trash.length, 20000); await sleep(700); await shot('labour'); ok('lao động: có 12 món rác, không câu được', await ev(() => __g.trip.trash.length === 12 && !__g.trip.canFish));
+for (let i = 0; i < 12; i++) { await ev(() => { const G = __g, t = G.trip.trash[0]; if (t) G.put(t.x, t.z); G.keys.add('KeyE'); }); await until(n => __g.trip.trash.length < n || document.querySelector('#h-panel.on'), 4000, 12 - i); }
+await ev(() => __g.keys.clear()); ok('nhặt đủ thì sạch nợ, trả cần', await ev(() => { const s = __g.prog.state; return s.debt === 0 && s.heldSlot === -1 && s.penalty === '' && s.misses === 0; })); await pick(1);
+// chuyến trả nợ
+await ev(() => { const s = __g.prog.state; s.debt = 5e6; s.penalty = 'choose'; __g.penaltyPanel(); }); await pick(2); await until(() => __g.ready() && __g.trip.heist, 20000); await sleep(400); ok('trả nợ: vùng nóng nhất, đồ cơ bản', await ev(() => __g.trip.heist.targetKg >= 2 && __g.guards.guards.length === 6 && Math.abs(__g.physics.slots[0].rod.maxLoadKg - 9) < 60)); await shot('heist');
+await ev(() => { const G = __g, i = [0, 1, 2, 3].find(k => k !== G.guards.watchedExit), e = G.world.layout.exits[i]; G.freeze(true); G.prog.state.basket = G.fishOf(1, 20); G.put(e.x, e.z); G.keys.add('KeyE'); }); await until(() => document.querySelector('#h-panel.on'), 6000); await ev(() => __g.keys.clear()); ok('mang cá lớn ra: sạch nợ và có thưởng', await ev(() => __g.prog.state.debt === 0 && __g.prog.state.penalty === '')); await pick(1);
+// tắt game giữa lúc bị rượt
+ok('bỏ chạy giữa chừng thì vùng nóng thêm', await ev(async () => { const G = __g; G.prog.state.heat = {}; G.prog.setHunted('MAP_001'); await G.loadMap(G.maps[0]); return G.prog.heatOf('MAP_001') === 1 && G.prog.state.hunted === ''; }));
+await g.keyboard.press('KeyM'); await sleep(500); await shot('map'); await g.keyboard.press('Escape');
+await b.close(); const bad = Object.values(res).filter(v => !v).length + errors.length; console.log(bad ? `HỎNG ${bad}` : 'ĐẠT hết'); process.exit(bad ? 1 : 0);

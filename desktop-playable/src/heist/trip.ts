@@ -1,0 +1,239 @@
+import * as THREE from 'three';
+import type { NarakaAnglerController, Skiff } from '../character/anglerController';
+import type { TwoTierFishSystem } from '../ecosystem/ecosystem';
+import type { EcoWeatherEngine } from '../ecosystem/weather';
+import type { FishingPhysicsEngine } from '../physics/fishingPhysics';
+import { formatVnd, Progression } from '../progress/progression';
+import type { BasketFish } from '../save/saveStore';
+import type { PatrolGuardSystem } from '../stealth/patrolGuardSystem';
+import type { EventKind, PlayerSense } from '../stealth/senses';
+import type { WorldSceneBuilder } from '../world/worldBuilder';
+import { baoCa, ExitSpot, HIDE_VI, HideSpot, racBo } from '../world/zones';
+import { xuongBaLa } from '../world/kit';
+
+export interface PanelButton { label: string; act: () => void; dim?: boolean }
+export interface Panel { title: string; body: string; tone?: 'bad' | 'good' | 'plain'; buttons: PanelButton[] }
+export interface TripHost {
+  world: WorldSceneBuilder; angler: NarakaAnglerController; guards: PatrolGuardSystem; prog: Progression; physics: FishingPhysicsEngine; eco: EcoWeatherEngine; fish: TwoTierFishSystem; scene: THREE.Scene;
+  mapId: () => string; toast: (m: string, k?: EventKind, sec?: number) => void; panel: (p: Panel) => void; sound: (k: 'coin' | 'grab' | 'free' | 'throw' | 'land' | 'pick') => void;
+  loadoutChanged: () => void; openMap: () => void; reload: () => void;
+}
+export interface Prompt { text: string; hold01: number }
+interface Flying { m: THREE.Mesh; v: THREE.Vector3; t: number }
+
+const EXIT_SEC = 2.2, MASH = 8, TRASH = 12;
+const dist = (a: { x: number; z: number }, x: number, z: number) => Math.hypot(a.x - x, a.z - z);
+const ROCK = new THREE.DodecahedronGeometry(0.09), ROCK_MAT = new THREE.MeshStandardMaterial({ color: 0x8a8478, roughness: 0.95 });
+
+/** Một chuyến câu trộm: vào, câu, giấu, chạy, nấp, thoát. Lo mọi thứ bấm E quanh người chơi và cảnh bị tóm. */
+export class Trip {
+  public prompt: Prompt | null = null;
+  /** Đang bị níu áo: đập E cho đủ trước khi hết giờ. */
+  public mash: { left01: number; done01: number } | null = null;
+  public skiffs: Skiff[] = [];
+  public trash: { m: THREE.Object3D; x: number; z: number }[] = [];
+  public trashTotal = 0;
+  public heist: { targetKg: number } | null = null;
+  /** Đã biết lối thoát nào bị canh (tận mắt thấy, hoặc nghe lỏm lúc đi lao động). */
+  public knowsWatched = false;
+  private tipNext = false;
+  private group = new THREE.Group();
+  private holdT = 0; private mashN = 0; private mashT = 0; private freed = false; private rockT = 0; private spotted = false; private longest = 0;
+  private sackMesh: THREE.Object3D | null = null; private sackFish: BasketFish[] = [];
+  private rocks: Flying[] = [];
+  private sense: PlayerSense | null = null;
+
+  constructor(private h: TripHost) {
+    h.scene.add(this.group);
+    const { guards, angler, prog } = h;
+    guards.onChaseStart = () => { this.spotted = true; prog.setHunted(h.mapId()); };
+    guards.onPlayerEscaped = sec => {
+      this.longest = Math.max(this.longest, sec); prog.setHunted('');
+      const xp = prog.escaped(); h.toast(`Cắt đuôi được rồi, họ tìm ${Math.round(sec)} giây không ra. +${xp} kinh nghiệm.`, 'good', 5);
+      this.searchStash();
+    };
+    guards.onPlayerCaught = by => this.caught(by);
+    guards.onSackTaken = () => { if (!this.sackMesh) return; h.toast(`Bảo vệ nhặt mất bao cá ${this.sackFish.length} con.`, 'warn'); this.clearSack(); };
+    angler.onNoise = r => guards.noise(angler.root.position.x, angler.root.position.z, r);
+  }
+
+  /** Gọi mỗi khi vào bản đồ hoặc bắt đầu chuyến mới ở cùng chỗ. */
+  public begin(freshMap: boolean) {
+    const { world: W, prog } = this.h;
+    this.freed = false; this.spotted = false; this.longest = 0; this.mash = null; this.prompt = null; this.holdT = 0; this.knowsWatched = this.tipNext; this.tipNext = false;
+    this.clearSack(); for (const r of this.rocks) this.h.scene.remove(r.m); this.rocks = [];
+    this.h.angler.coldWater = W.biomeId === 'ArcticIceTundra' || W.biomeId === 'NordicFjord';
+    if (freshMap) { for (const s of this.skiffs) this.discard(s.obj); this.skiffs = []; }
+    if (!this.skiffs.length) this.skiffs = W.layout.boats.map((b, i) => { const obj = W.buildProp(k => xuongBaLa(k, [0x6a5238, 0x4f6a72, 0x7a4a36][i % 3]), true); this.group.add(obj); return { obj, x: b.x, z: b.z, ry: b.ry, v: 0 }; });
+    else this.skiffs.forEach((s, i) => { const b = W.layout.boats[i]; if (b) Object.assign(s, { x: b.x, z: b.z, ry: b.ry, v: 0 }); });
+    for (const t of this.trash) this.discard(t.m); this.trash = []; this.trashTotal = 0; this.heist = null;
+    if (prog.state.penalty === 'labour') this.setupLabour();
+    else if (prog.state.penalty === 'heist') this.setupHeist();
+  }
+  private setupLabour() {
+    const W = this.h.world, S = W.spawnPoint, reach = W.nav.flood([W.nav.nearest(S.x, S.z)]), cells: number[] = [];
+    for (let k = 0; k < reach.length; k++) if (reach[k] >= 0) { const p = W.nav.at(k), d = dist(p, S.x, S.z); if (d > 5 && d < 62 && W.sampleTerrainHeight(p.x, p.z) < 1.9) cells.push(k); }
+    const pick: { x: number; z: number }[] = [];
+    for (let i = 0; i < 400 && pick.length < TRASH && cells.length; i++) { const p = W.nav.at(cells[Math.floor(Math.random() * cells.length)]); if (pick.every(q => dist(q, p.x, p.z) > (i > 200 ? 2 : 7))) pick.push(p); }
+    pick.forEach((p, i) => { const m = W.buildProp(racBo(i)); m.position.set(p.x, W.sampleSurfaceWithRocks(p.x, p.z), p.z); m.rotation.y = i; this.group.add(m); this.trash.push({ m, x: p.x, z: p.z }); });
+    this.trashTotal = this.trash.length; this.h.angler.rodStashed = true; this.h.guards.stand(1e9);
+  }
+  private setupHeist() {
+    const w = this.h.fish.ambientFish.map(f => f.weightKg).sort((a, b) => a - b);
+    this.heist = { targetKg: Math.max(2, Math.min(12, Math.round((w[Math.floor(w.length * 0.6)] ?? 5) * 2) / 2)) };
+  }
+  public get canFish() { return this.h.prog.state.penalty !== 'labour'; }
+
+  // ───── Mỗi khung hình ─────
+  private reedsAt(p: THREE.Vector3): HideSpot | null { for (const q of this.h.world.layout.hides) if (q.kind === 'reed' && dist(q, p.x, p.z) < q.r) return q; return null; }
+  public senseOf(): PlayerSense {
+    const { angler: a, physics, world } = this.h, p = a.root.position, v = a.velocity;
+    return (this.sense = {
+      pos: p, vel: v, crouching: a.isCrouching, rodStashed: a.rodStashed, fishing: !a.rodStashed && physics.phase !== 'Idle', noiseM: a.noiseRadiusM,
+      hidden: a.hidden, reeds: a.isCrouching && !a.hidden && !a.skiff ? this.reedsAt(p) : null, diving: a.diving, swimming: a.swimming, boating: !!a.skiff, canopy: !a.skiff && world.canopyAt(p.x, p.z), hush: a.hush || (a.isCrouching && Math.hypot(v.x, v.z) < 0.1 && this.holdingSpace)
+    });
+  }
+  private holdingSpace = false;
+  private losses = 0;
+  /** Bị lộ đang ở trong bụi lau hay không, để giao diện nhắc. */
+  public get inReeds() { return !!this.sense?.reeds; }
+
+  public tick(dt: number, keys: Set<string>, pressed: Set<string>) {
+    const { angler: a, physics, guards, prog, world: W } = this.h, p = a.root.position;
+    this.prompt = null; this.rockT -= dt; this.holdingSpace = keys.has('Space');
+    if (a.isCrouching && this.reedsAt(p) && guards.inspect) pressed.delete('Space'); // nín thở chứ không nhảy bật dậy
+    a.carryKg = a.skiff ? 0 : prog.basketKg;
+    for (const s of this.skiffs) if (a.skiff !== s) { s.obj.position.set(s.x, W.waveHeight(s.x, s.z) + 0.04, s.z); s.obj.rotation.set(0, s.ry, 0); }
+    this.tickRocks(dt);
+    if (this.mash) { this.tickMash(dt, pressed); return; }
+    if (a.showingCatch || physics.phase === 'FishHooked' || physics.phase === 'BiteWindow') { this.holdT = 0; return; }
+    if (guards.watchedExit >= 0 && !this.knowsWatched) { const e = W.layout.exits[guards.watchedExit]; if (dist(e, p.x, p.z) < 42) { this.knowsWatched = true; this.h.toast(`${e.name} đang có người canh. Tìm lối khác, hoặc dụ họ đi chỗ khác.`, 'alert', 6); } }
+
+    const E = pressed.has('KeyE'), ate = () => pressed.delete('KeyE');
+    if (a.hidden) { this.prompt = { text: guards.inspect ? '' : '<kbd>E</kbd> Chui ra', hold01: 0 }; if (E) { ate(); a.leaveHide(); } return; }
+    if (pressed.has('KeyZ')) this.dropSack();
+    if (pressed.has('KeyR')) this.throwRock();
+    if (this.sackMesh && dist(this.sackMesh.position, p.x, p.z) < 2) { this.prompt = { text: '<kbd>E</kbd> Nhặt lại bao cá', hold01: 0 }; if (E) { ate(); prog.state.basket.push(...this.sackFish); prog.saveSettings(); this.clearSack(); guards.sack = null; this.h.sound('pick'); } return; }
+
+    for (const t of this.trash) if (dist(t, p.x, p.z) < 1.9) { this.hold(dt, keys, 0.8, 'Nhặt rác', () => { this.discard(t.m); this.trash.splice(this.trash.indexOf(t), 1); this.h.sound('pick'); if (!this.trash.length) this.labourDone(); }); return; }
+    if (prog.state.penalty === 'labour') { this.holdT = 0; return; }
+
+    const L = W.layout, exit = L.exits.find(e => dist(e, p.x, p.z) < (e.kind === 'boat' ? 3.6 : 2.8));
+    if (exit) {
+      if (guards.seenNow) { this.holdT = 0; this.prompt = { text: 'Họ đang nhìn thấy mình, chưa thoát được', hold01: 0 }; return; }
+      this.hold(dt, keys, EXIT_SEC, `${exit.name}: thoát${prog.state.basket.length ? ` và bán ${prog.state.basket.length} con` : ''}`, () => this.leave(exit)); return;
+    }
+    if (a.skiff) { this.prompt = { text: '', hold01: 0 }; if (E) { ate(); a.leaveSkiff(); } return; }
+    const hide = a.swimming ? undefined : L.hides.find(q => q.roof && dist(q, p.x, p.z) < q.r + 0.4 && Math.abs(p.y - q.y) < 1.8);
+    if (hide) { this.prompt = { text: `<kbd>E</kbd> Chui vào ${HIDE_VI[hide.kind]}`, hold01: 0 }; if (E) { ate(); const seen = guards.seenNow; a.enterHide(hide); guards.enteredHide(hide, seen); if (seen) this.h.toast('Họ thấy mình chui vào rồi! Ra chỗ khác ngay.', 'warn'); } return; }
+    const skiff = this.skiffs.find(s => dist(s, p.x, p.z) < 3.2);
+    if (skiff) { this.prompt = { text: '<kbd>E</kbd> Lên xuồng', hold01: 0 }; if (E) { ate(); a.enterSkiff(skiff); } return; }
+    const i = L.stashes.findIndex(s => dist(s, p.x, p.z) < 2);
+    if (i >= 0) {
+      const key = `${this.h.mapId()}:${i}`, has = prog.stashOf(key).length, mine = prog.state.basket.length;
+      if (mine) this.prompt = { text: `<kbd>E</kbd> Giấu ${mine} con vào hốc${has ? ` (đang có ${has})` : ''}`, hold01: 0 }; else if (has) this.prompt = { text: `<kbd>E</kbd> Lấy lại ${has} con đã giấu`, hold01: 0 }; else this.prompt = { text: 'Hốc trống, có cá thì giấu được ở đây', hold01: 0 };
+      if (E) { ate(); if (mine) { prog.hideFish(key); this.h.toast('Đã giấu cá. Bị bắt cũng không mất, nhưng họ lục quanh đây thì có thể lộ.', 'good'); this.h.sound('pick'); } else if (has) { prog.takeFish(key); this.h.sound('pick'); } }
+      return;
+    }
+    this.holdT = 0;
+  }
+  private hold(dt: number, keys: Set<string>, sec: number, text: string, done: () => void) {
+    this.holdT = keys.has('KeyE') ? this.holdT + dt : 0;
+    this.prompt = { text: `Giữ <kbd>E</kbd> ${text}`, hold01: Math.min(1, this.holdT / sec) };
+    if (this.holdT >= sec) { this.holdT = 0; keys.delete('KeyE'); done(); }
+  }
+
+  // ───── Mồi nhử ─────
+  private dropSack() {
+    const { prog, angler, guards, world: W } = this.h, l = prog.state.basket;
+    if (this.sackMesh || angler.skiff || angler.swimming) return;
+    if (!l.length) { this.h.toast('Giỏ trống, không có gì để quẳng.', 'info'); return; }
+    this.sackFish = l.splice(0); prog.saveSettings();
+    this.sackMesh = W.buildProp(baoCa, true); const p = angler.root.position; this.sackMesh.position.set(p.x, W.sampleSurfaceWithRocks(p.x, p.z), p.z); this.group.add(this.sackMesh);
+    guards.dropSack(this.sackMesh.position); angler.boostT = 8; angler.stamina = Math.min(100, angler.stamina + 25); angler.exhausted = false; this.h.sound('throw');
+    this.h.toast('Quẳng bao cá lại! Người đuổi gần nhất sẽ dừng để nhặt.', 'good');
+  }
+  private clearSack() { if (this.sackMesh) this.discard(this.sackMesh); this.sackMesh = null; this.sackFish = []; }
+  private throwRock() {
+    if (this.rockT > 0) return; this.rockT = 3;
+    const a = this.h.angler, m = new THREE.Mesh(ROCK, ROCK_MAT), s = Math.sin(a.yaw), c = Math.cos(a.yaw), up = Math.max(3.5, 6.5 - a.pitch * 6);
+    m.position.copy(a.root.position).add(new THREE.Vector3(s * 0.4, 1.7, c * 0.4)); this.h.scene.add(m); this.rocks.push({ m, v: new THREE.Vector3(s * 14, up, c * 14), t: 0 }); this.h.sound('throw');
+  }
+  private tickRocks(dt: number) {
+    for (let i = this.rocks.length - 1; i >= 0; i--) {
+      const r = this.rocks[i], q = r.m.position; r.v.y -= 11 * dt; q.addScaledVector(r.v, dt); r.t += dt;
+      const g = this.h.world.sampleSurfaceWithRocks(q.x, q.z), wet = g < 0;
+      if (q.y > Math.max(0, g) && r.t < 5) continue;
+      if (wet) this.h.world.spawnSplash(q.clone().setY(0), 0.6);
+      this.h.sound(wet ? 'land' : 'pick'); const n = this.h.guards.noise(q.x, q.z, 15); if (n) this.h.toast(`${n} người gác nghe tiếng, đang đi coi.`, 'good');
+      this.h.scene.remove(r.m); this.rocks.splice(i, 1);
+    }
+  }
+  /** Lục tìm quanh hốc giấu thì có thể lộ. */
+  private searchStash() {
+    const L = this.h.world.layout, p = this.h.angler.root.position;
+    L.stashes.forEach((s, i) => { const key = `${this.h.mapId()}:${i}`; if (this.h.prog.stashOf(key).length && dist(s, p.x, p.z) < 45 && Math.random() < 0.35) { const n = this.h.prog.loseStash(key); this.h.toast(`Họ lục ra hốc giấu cá, mất ${n} con.`, 'warn', 6); } });
+  }
+
+  // ───── Bị tóm ─────
+  private caught(by: 'guard' | 'boat') {
+    const { angler: a, physics } = this.h;
+    if (this.mash) return;
+    physics.resetToIdle(); a.leaveHide(); if (by === 'guard') a.leaveSkiff();
+    a.frozen = true; a.shake(0.8); this.h.sound('grab');
+    if (by === 'guard' && !this.freed) { this.freed = true; this.mashN = 0; this.mashT = 2.2; this.mash = { left01: 1, done01: 0 }; }
+    else this.choose(by);
+  }
+  private tickMash(dt: number, pressed: Set<string>) {
+    if (pressed.delete('KeyE')) this.mashN++;
+    this.mashT -= dt; this.mash = { left01: Math.max(0, this.mashT / 2.2), done01: Math.min(1, this.mashN / MASH) };
+    if (this.mashN >= MASH) { this.mash = null; this.breakFree(3.8, 5); this.h.toast('Giằng ra được rồi, chạy! Lần sau họ giữ chặt hơn.', 'good'); }
+    else if (this.mashT <= 0) { this.mash = null; this.choose('guard'); }
+  }
+  private breakFree(stun: number, boost: number) {
+    const a = this.h.angler; a.frozen = false; a.boostT = boost; a.stamina = Math.max(a.stamina, 60); a.exhausted = false; this.h.guards.shove(a.root.position, stun); this.h.sound('free');
+  }
+  private choose(by: 'guard' | 'boat') {
+    this.losses++; this.h.guards.mercy = this.losses >= 2 ? 1.4 : 1;
+    const { prog } = this.h, n = prog.state.basket.length, heist = !!this.heist, b: PanelButton[] = [];
+    if (heist) { this.h.panel({ title: 'Hỏng chuyến trả nợ', tone: 'bad', body: '<p>Bị bắt khi chưa mang cá ra. Còn một cách để sạch nợ: đi lao động công ích.</p>', buttons: [{ label: 'Đi lao động', act: () => this.heistLost() }] }); return; }
+    b.push({ label: prog.fine ? `Nộp phạt ${formatVnd(prog.fine)}${n ? ` và mất ${n} con cá` : ''}` : n ? `Giao nộp ${n} con cá` : 'Chịu thua, về bến', act: () => { const o = prog.caught(true); this.home(); this.h.toast(`Đã nộp ${formatVnd(o.fine)}${o.lost ? `, mất ${o.lost} con cá` : ''}.`, 'alert', 6); } });
+    if (n && by === 'guard') b.push({ label: 'Quẳng hết cá lại rồi vùng chạy (vùng này nóng thêm một nấc)', act: () => { prog.state.basket = []; prog.addHeat(this.h.mapId(), 1); this.breakFree(4, 8); this.h.toast('Vùng ra được! Họ vẫn còn đuổi, chạy tiếp đi.', 'warn'); } });
+    if (prog.canBeg && !prog.state.settings.relaxed) b.push({ label: `Xin tha: mất cá trong giỏ, khỏi nộp tiền (mỗi đêm một lần)`, act: () => { prog.caught(false); this.home(); this.h.toast('"Thôi về đi, lần sau tôi lập biên bản đó."', 'info', 6); } });
+    this.h.panel({ title: by === 'boat' ? 'Ca nô áp sát, hết đường chạy' : 'Bị tóm rồi', tone: 'bad', body: `<p>${n ? `Trong giỏ có ${n} con, đáng ${formatVnd(prog.basketValue)}.` : 'May là giỏ đang trống.'}${this.stashedHere() ? ' Cá giấu trong hốc thì vẫn còn.' : ''}</p>`, buttons: b });
+  }
+  /** Gỡ vật tự dựng và trả bộ nhớ GPU của nó. */
+  private discard(o: THREE.Object3D) { this.group.remove(o); o.traverse(q => (q as THREE.Mesh).geometry?.dispose()); }
+  private stashedHere() { return this.h.world.layout.stashes.some((_, i) => this.h.prog.stashOf(`${this.h.mapId()}:${i}`).length > 0); }
+  /** Về lại bến đầu, bên truy đuổi nguội. */
+  private home() { const { angler, guards, prog, physics } = this.h; physics.resetToIdle(); angler.resetPosition(); guards.stand(20); prog.setHunted(''); this.begin(false); }
+
+  // ───── Thoát, bán, màn phạt ─────
+  private leave(e: ExitSpot) {
+    const { prog, guards } = this.h, map = this.h.mapId(), n = prog.state.basket.length, kg = prog.basketKg, heat = prog.heatOf(map), hunted = guards.alarmed;
+    if (this.heist) {
+      const top = prog.state.basket.reduce((a, f) => Math.max(a, f.weightKg), 0);
+      if (top < this.heist.targetKg) { this.h.toast(`Phải có một con từ ${this.heist.targetKg} kg. Con to nhất trong giỏ mới ${top.toFixed(1)} kg.`, 'warn', 6); return; }
+      prog.sellBasket(); const bonus = prog.heistWon(); this.heist = null; this.h.loadoutChanged(); this.home(); this.h.sound('coin');
+      this.h.panel({ title: 'Sạch nợ', tone: 'good', body: `<p>Con cá ${top.toFixed(1)} kg đủ trả hết. Đầu nậu còn dúi thêm ${formatVnd(bonus)} và trả lại đồ nghề.</p>`, buttons: [{ label: 'Tiếp tục', act: () => {} }] }); return;
+    }
+    this.losses = 0; guards.mercy = 1;
+    if (hunted) prog.escaped();
+    const mult = heat >= 3 ? 2 : 1, v = prog.sellBasket(mult), s = prog.state;
+    if (this.spotted) prog.addHeat(map, 1);
+    const nh = prog.heatOf(map); this.longest = Math.max(this.longest, hunted ? guards.chaseT : 0);
+    if (v) this.h.sound('coin');
+    const spotted = this.spotted, long = this.longest; this.home();
+    const q = s.night, rows = [v ? `Bán ${n} con, ${kg.toFixed(1)} kg: <b>${formatVnd(v)}</b>${mult > 1 ? ' (giá gấp đôi vì vùng đang truy quét)' : ''}` : 'Về tay không', !spotted ? 'Không ai thấy mặt' : `Bị rượt, lâu nhất ${Math.round(long)} giây rồi cũng thoát`, s.settings.relaxed ? '' : `Chỉ tiêu ${q.active ? 'đêm nay' : 'đêm tới'}: ${formatVnd(q.delivered)} / ${formatVnd(q.quota)}${q.delivered >= q.quota ? ', đủ rồi' : ''}`, spotted ? `Độ nóng ở đây: ${nh}/3${nh >= 3 ? '. Truy quét: đông người gác hơn, giá cá gấp đôi' : ''}` : ''].filter(Boolean);
+    this.h.panel({ title: `Thoát êm bằng ${e.name.toLowerCase()}`, tone: 'good', body: `<ul>${rows.map(r => `<li>${r}</li>`).join('')}</ul>`, buttons: [{ label: 'Quay lại câu chuyến nữa', act: () => { if (nh !== heat) this.h.reload(); } }, { label: 'Đổi chỗ khác', act: () => this.h.openMap(), dim: true }] });
+  }
+  private labourDone() {
+    const { prog, guards, angler } = this.h; prog.labourDone(); this.h.loadoutChanged(); angler.rodStashed = false; this.tipNext = true;
+    this.home(); this.h.sound('coin'); void guards;
+    this.h.panel({ title: 'Xong công ích, sạch nợ', tone: 'good', body: '<p>Bờ nước sạch hẳn. Lúc nhặt rác anh nghe lỏm được chuyến này họ đứng canh lối nào, bản đồ [M] đã đánh dấu.</p>', buttons: [{ label: 'Ra câu tiếp', act: () => {} }] });
+    this.knowsWatched = true;
+  }
+  private heistLost() { this.h.prog.state.basket = []; this.h.prog.setPenalty('labour'); this.h.loadoutChanged(); this.heist = null; this.home(); this.h.reload(); }
+  /** Trời sáng mà chưa mang được cá ra. */
+  public heistTimeout() { if (this.heist) this.h.panel({ title: 'Trời sáng rồi', tone: 'bad', body: '<p>Chưa mang được con cá ra. Đi lao động công ích để xoá nợ.</p>', buttons: [{ label: 'Đi lao động', act: () => this.heistLost() }] }); }
+}

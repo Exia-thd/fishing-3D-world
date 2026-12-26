@@ -252,13 +252,18 @@ export function grassTuft(blades: number, h: number, w: number, spread: number, 
 
 export interface Placement { x: number; y: number; z: number; s: number; r: number; tint?: number }
 
+/** Vỏ hình khối riêng, dữ liệu dùng chung. Hai InstancedMesh chung một hình khối thì mỗi lệnh vẽ đều phải gắn lại hết bộ đệm. */
+function shareGeo(g: THREE.BufferGeometry) {
+  const o = new THREE.BufferGeometry(); o.index = g.index; Object.assign(o.attributes, g.attributes); o.groups = g.groups; o.boundingBox = g.boundingBox; o.boundingSphere = g.boundingSphere; o.userData.shared = true; return o;
+}
 /** Gom các vị trí thành nhiều InstancedMesh theo ô để camera bỏ qua phần khuất. */
 export function scatter(group: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material, items: Placement[], o: { cell?: number; shadow?: boolean; reflect?: boolean; vary?: number } = {}) {
   const cells = new Map<string, Placement[]>(), size = o.cell ?? 40;
   for (const p of items) { const k = `${Math.floor(p.x / size)},${Math.floor(p.z / size)}`; (cells.get(k) ?? cells.set(k, []).get(k)!).push(p); }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+  if (!geo.boundingSphere) geo.computeBoundingSphere();
   for (const list of cells.values()) {
-    const im = new THREE.InstancedMesh(geo, mat, list.length);
+    const im = new THREE.InstancedMesh(cells.size > 1 ? shareGeo(geo) : geo, mat, list.length);
     list.forEach((p, i) => {
       im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y, p.z), q.setFromAxisAngle(up, p.r), new THREE.Vector3(p.s, p.s, p.s)));
       const v = o.vary ?? 0, h = hashOf(p.x, p.z);

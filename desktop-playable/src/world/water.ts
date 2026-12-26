@@ -164,8 +164,9 @@ export class Water {
   }
   public setStyle(rough: number, foam: number) { this.mat.uniforms.uRough.value = rough; this.mat.uniforms.uFoam.value = foam; }
 
-  public update(time: number, amp: number, flow: THREE.Vector2, polar: boolean, dt: number) {
+  public update(time: number, amp: number, flow: THREE.Vector2, polar: boolean, dt: number, focus?: THREE.Vector3) {
     this.time = time;
+    if (focus) this.mesh.position.set(Math.round(focus.x / 4) * 4, 0, Math.round(focus.z / 4) * 4); // lưới dày luôn ở quanh người chơi
     this.amp = amp;
     const u = this.mat.uniforms;
     u.uTime.value = time;
@@ -206,7 +207,7 @@ export class Water {
     setWaterFx(false);
     renderer.setRenderTarget(this.rt);
     renderer.clear();
-    renderer.render(scene, c);
+    scene.matrixWorldAutoUpdate = false; renderer.render(scene, c); scene.matrixWorldAutoUpdate = true; // lượt vẽ chính ngay sau đó sẽ tính
     renderer.setRenderTarget(old);
     setWaterFx(true);
     renderer.shadowMap.autoUpdate = shadows;

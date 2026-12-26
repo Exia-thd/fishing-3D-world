@@ -591,7 +591,11 @@ export class FishingPhysicsEngine {
     return this.slots[this.activeSlotIdx];
   }
 
+  /** Bộ cần đang bị chủ nợ giữ, -1 là không. */
+  public lockedSlot = -1;
+
   public equipSlot(idx: number, force = false) {
+    if (!force && idx === this.lockedSlot) { this.emit('Bộ cần này đang bị chủ nợ giữ. Trả đủ nợ mới lấy lại được.', 'warn'); return; }
     if (!force && this.phase !== 'Idle') { this.emit('Thu mồi về trước rồi mới đổi cần!', 'warn'); return; }
     this.activeSlotIdx = Math.max(0, Math.min(this.slots.length - 1, idx));
     this.remainingLineM = this.active.reel.lineCapacityM;

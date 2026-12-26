@@ -6,13 +6,14 @@ import { CHARACTER_PRESETS } from '../character/anglerController';
 import { formatVnd, Progression } from '../progress/progression';
 import { LURE_SHOP, MAX_TIER, requiredLevel, UPGRADE_LABEL, UpgradeKind, upgradePrice } from '../progress/catalog';
 import { esc } from './hud';
+import { LEGEND } from './paperMap';
 
 export type Tab = 'none' | 'pause' | 'maps' | 'shop' | 'log' | 'settings';
 const TABS: [Tab, string, string][] = [['pause', 'Tạm dừng', 'Esc'], ['maps', 'Bản đồ', 'M'], ['shop', 'Cửa hàng', 'B'], ['log', 'Sổ cá', 'F'], ['settings', 'Cài đặt', 'O']];
 const CONTROLS: [string, string][] = [
-  ['W A S D', 'Đi lại'], ['Shift', 'Giữ để chạy, bấm đúp để lộn'], ['Space', 'Nhảy'], ['C', 'Cúi, đi êm và khó bị thấy'],
+  ['W A S D', 'Đi lại'], ['Shift', 'Giữ để chạy, bấm đúp để lộn'], ['Space', 'Nhảy; đang nấp thì nín thở'], ['C', 'Cúi, đi êm; đang bơi thì lặn'],
   ['Chuột trái', 'Giữ để ném, giữ để thu dây'], ['Chuột phải', 'Nhấp mồi, giật đóng lưỡi, ghì cần'], ['Lăn chuột', 'Tăng giảm côn máy'], ['A / D', 'Khi dòng cá: ghì cần ngược hướng cá'],
-  ['E', 'Đỡ cú lắc đầu, vớt cá'], ['X', 'Cất hoặc rút cần'], ['1 – 4', 'Đổi bộ cần'], ['U', 'Nhìn dưới nước theo mồi'],
+  ['E', 'Đỡ cú lắc đầu, vớt cá, chui nấp, lên xuồng, thoát'], ['Z / R', 'Quẳng bao cá lại, ném đá dụ bảo vệ'], ['X', 'Cất hoặc rút cần'], ['1 – 4', 'Đổi bộ cần'], ['U', 'Nhìn dưới nước theo mồi'],
   ['L / V / K', 'Sonar: bật, đổi chế độ, khoá chỗ'], ['` / Q', 'Khoá nhìn mồi, đánh dấu chỗ ném'], ['J', 'Ẩn hiện nhiệm vụ'], ['F11', 'Toàn màn hình']
 ];
 
@@ -20,6 +21,7 @@ export interface MenuHost {
   maps: MapManifestRecord[]; species: SpeciesRecord[]; prog: Progression; store: SaveStore; physics: FishingPhysicsEngine;
   currentMap: () => MapManifestRecord; info: () => string;
   travel: (m: MapManifestRecord) => void; resume: () => void; rest: (hour: number) => void;
+  chart: (c: HTMLCanvasElement) => void; locked: () => string;
   loadoutChanged: () => void; settingsChanged: () => void; setCharacter: (id: string) => Promise<void>; coin: () => void;
 }
 
@@ -42,26 +44,30 @@ export class Menus {
     this.root.dataset.tab = this.tab;
     const body = this.tab === 'maps' ? this.maps() : this.tab === 'shop' ? this.shop() : this.tab === 'log' ? this.log() : this.tab === 'settings' ? this.settings() : this.pause();
     this.root.innerHTML = `<div class="menu"><nav>${TABS.map(([t, l, k]) => `<button data-a="tab" data-v="${t}" class="${t === this.tab ? 'act' : ''}">${l}<kbd>${k}</kbd></button>`).join('')}<span class="grow"></span><b class="cash">${formatVnd(this.h.prog.state.cashVnd)}</b><button data-a="resume" class="primary">Câu tiếp</button></nav><div class="scroll">${body}</div></div>`;
+    const c = this.root.querySelector('canvas.chart') as HTMLCanvasElement | null; if (c) this.h.chart(c);
     if (same) this.root.querySelector('.scroll')!.scrollTop = old;
   }
 
   private pause() {
     const s = this.h.prog.state;
+    const lk = this.h.locked(), g = s.night;
     return `<section class="cols"><div><h3>Điều khiển</h3><dl class="controls">${CONTROLS.map(([k, d]) => `<dt>${esc(k)}</dt><dd>${esc(d)}</dd>`).join('')}</dl></div>
-      <div><h3>Nghỉ tới</h3><div class="row">${[[5.6, 'Bình minh'], [11, 'Trưa'], [17.1, 'Hoàng hôn'], [21, 'Đêm']].map(([v, l]) => `<button data-a="rest" data-v="${v}">${l}</button>`).join('')}</div>
-      <p class="note">Bình minh và hoàng hôn cá ăn mạnh nhất. Ban đêm khó bị bảo vệ nhìn thấy hơn, nhưng họ có đèn pin.</p>
-      <h3>Nhiệm vụ hôm nay</h3>${s.quests.map(q => `<div class="line"><div><b>${esc(q.title)}</b><small>${esc(q.desc)}</small></div><span>${q.completed ? 'Đã xong' : `${q.progress}/${q.target}`}</span><span class="cash">${formatVnd(q.rewardVnd)}</span></div>`).join('')}
+      <div><h3>Nghỉ tới</h3><div class="row">${[[5.6, 'Bình minh'], [11, 'Trưa'], [17.1, 'Hoàng hôn'], [21, 'Đêm']].map(([v, l]) => `<button data-a="rest" data-v="${v}" ${lk ? 'disabled' : ''}>${l}</button>`).join('')}</div>
+      <p class="note">${lk ? esc(lk) : 'Bình minh và hoàng hôn cá ăn mạnh nhất. Ban đêm khó bị nhìn thấy hơn, nhưng drone soi được thân nhiệt. Nghỉ qua 6 giờ sáng là chốt sổ đêm nay.'}</p>
+      ${s.settings.relaxed ? '' : `<h3>Sổ nợ</h3><div class="line"><div><b>${g.active ? `Đêm ${g.n}` : 'Đêm tới'}</b><small>Hụt một đêm: phần thiếu cộng 20% vào nợ. Hai đêm liền: bị giữ một bộ cần. Ba đêm liền: vào màn phạt.</small></div><span class="cash">${formatVnd(g.delivered)} / ${formatVnd(g.quota)}</span></div>${s.debt > 0 ? `<div class="line"><div><b>Đang nợ ${formatVnd(s.debt)}</b><small>${s.heldSlot >= 0 ? 'Trả đủ thì lấy lại được bộ cần đang bị giữ' : `Đã hụt ${s.misses} đêm liền`}</small></div><button data-a="debt" ${s.cashVnd > 0 ? '' : 'disabled'}>Trả ${formatVnd(Math.min(s.debt, s.cashVnd))}</button></div>` : ''}`}
+      <h3>Việc phụ đêm nay</h3>${s.quests.map(q => `<div class="line"><div><b>${esc(q.title)}</b><small>${esc(q.desc)}</small></div><span>${q.completed ? 'Đã xong' : `${q.progress}/${q.target}`}</span><span class="cash">${formatVnd(q.rewardVnd)}</span></div>`).join('')}
       <h3>Thành tích</h3><p class="note">Cấp ${s.level} · đã câu ${s.totalCaught} con · ${Object.keys(s.records).length}/${this.h.species.length} loài · ${s.visitedMaps.length}/${this.h.maps.length} bản đồ</p>
       <p class="note dim">${esc(this.h.info())}</p></div></section>`;
   }
 
   private maps() {
     const { maps, prog } = this.h, cur = this.h.currentMap().mapId, list = this.biome === 'ALL' ? maps : maps.filter(m => m.biomeId === this.biome);
-    return `<div class="chips"><button data-a="biome" data-v="ALL" class="${this.biome === 'ALL' ? 'act' : ''}">Tất cả ${maps.length}</button>${Object.values(BIOME_PROFILES).map(b => `<button data-a="biome" data-v="${b.biomeId}" class="${this.biome === b.biomeId ? 'act' : ''}">${esc(b.nameVI)}</button>`).join('')}</div>
+    const lk = this.h.locked();
+    return `<canvas class="chart"></canvas><div class="legend">${LEGEND}</div>${lk ? `<p class="note">${esc(lk)}</p>` : ''}<div class="chips"><button data-a="biome" data-v="ALL" class="${this.biome === 'ALL' ? 'act' : ''}">Tất cả ${maps.length}</button>${Object.values(BIOME_PROFILES).map(b => `<button data-a="biome" data-v="${b.biomeId}" class="${this.biome === b.biomeId ? 'act' : ''}">${esc(b.nameVI)}</button>`).join('')}</div>
       <label class="check"><input type="checkbox" data-set="freeRoam" ${prog.state.settings.freeRoam ? 'checked' : ''}> Đi tự do, bỏ qua yêu cầu cấp</label>
       <div class="grid">${list.map(m => {
         const ok = prog.canVisit(m, maps), here = m.mapId === cur, seen = prog.state.visitedMaps.includes(m.mapId);
-        return `<button class="mapcard ${here ? 'here' : ''}" data-a="go" data-v="${m.mapId}" ${ok && !here ? '' : 'disabled'} style="--tint:${/^#[0-9a-f]{6}$/i.test(m.waterTintHex) ? m.waterTintHex : '#456'}"><b>${esc(m.displayNameVI)}</b><small>${esc(m.country)} · ${m.baseWaterTempC.toFixed(0)}°C · ${m.salinityPPT > 15 ? 'nước mặn' : m.salinityPPT > 2 ? 'nước lợ' : 'nước ngọt'}</small><i>${esc(TRAITS[m.mapId]?.note ?? '')}</i><em>${here ? 'Đang ở đây' : !ok ? `Cần cấp ${requiredLevel(m, maps)}` : seen ? 'Đã đến' : 'Mở'}</em></button>`;
+        return `<button class="mapcard ${here ? 'here' : ''}" data-a="go" data-v="${m.mapId}" ${ok && !here && !lk ? '' : 'disabled'} style="--tint:${/^#[0-9a-f]{6}$/i.test(m.waterTintHex) ? m.waterTintHex : '#456'}"><b>${esc(m.displayNameVI)}</b><small>${esc(m.country)} · ${m.baseWaterTempC.toFixed(0)}°C · ${m.salinityPPT > 15 ? 'nước mặn' : m.salinityPPT > 2 ? 'nước lợ' : 'nước ngọt'}</small><i>${esc(TRAITS[m.mapId]?.note ?? '')}</i><em>${prog.heatOf(m.mapId) ? `Nóng ${prog.heatOf(m.mapId)}/3 · ` : ''}${here ? 'Đang ở đây' : !ok ? `Cần cấp ${requiredLevel(m, maps)}` : seen ? 'Đã đến' : 'Mở'}</em></button>`;
       }).join('')}</div>`;
   }
 
@@ -70,7 +76,7 @@ export class Menus {
     const kinds: UpgradeKind[] = ['rod', 'reel', 'line'];
     const stat: Record<UpgradeKind, string> = { rod: `${l.rod.name}, tải ${l.rod.maxLoadKg.toFixed(0)} kg`, reel: `${l.reel.name}, côn tối đa ${l.reel.maxBaseDragKg.toFixed(0)} kg, ${l.reel.lineCapacityM} m dây`, line: `${l.line.name}, chịu ${l.line.breakingKg.toFixed(0)} kg` };
     const lures = LURE_SHOP.filter(o => o.slots.includes(i));
-    return `<div class="line sell"><div><b>Giỏ cá: ${s.basket.length} con</b><small>${s.basket.length ? 'Bán trước khi đi tiếp, bị bảo vệ bắt là mất cả giỏ' : 'Câu được cá rồi chọn Giữ để đem bán'}</small></div><button data-a="sell" class="primary" ${s.basket.length ? '' : 'disabled'}>Bán hết ${formatVnd(prog.basketValue)}</button></div>
+    return `<div class="line sell"><div><b>Giỏ cá: ${s.basket.length} con</b><small>${s.basket.length ? 'Mang ra một lối thoát mới bán được. Bản đồ [M] có đánh dấu.' : 'Câu được cá rồi chọn Giữ, mang ra lối thoát để bán'}</small></div><span class="cash">${formatVnd(prog.basketValue)}</span></div>
       <div class="chips">${physics.slots.map((q, k) => `<button data-a="slot" data-v="${k}" class="${k === i ? 'act' : ''}">${esc(q.slotName)}</button>`).join('')}</div>
       <section class="cols"><div><h3>Nâng cấp bộ cần</h3>${kinds.map(k => {
         const t = s.upgrades[k][i], max = t >= MAX_TIER, price = upgradePrice(i, k, t);
@@ -96,7 +102,7 @@ export class Menus {
       <div><h3>Hình và tiếng</h3><label class="range">Góc nhìn <output>${s.fov}°</output><input type="range" min="50" max="95" value="${s.fov}" data-set="fov"></label>
       <label class="range">Âm lượng <output>${Math.round(s.volume * 100)}%</output><input type="range" min="0" max="100" value="${Math.round(s.volume * 100)}" data-set="volume"></label>
       ${chk('reflections', 'Mặt nước phản chiếu cảnh vật (tắt đi nếu máy yếu)')}${chk('autoRes', 'Tự giảm độ nét khi khung hình tụt dưới 50')}
-      <h3>Cách chơi</h3>${chk('holdToReel', 'Giữ chuột trái để thu dây (bỏ chọn: bấm để bật tắt)')}${chk('hintsAlways', 'Luôn hiện chỉ dẫn phím và bảng thông số (bỏ chọn: chỉ hiện mấy lần đầu)')}${chk('juice', 'Khựng hình lúc đóng lưỡi, quay chậm khi cá lớn nhảy')}${chk('freeRoam', 'Đi tự do mọi bản đồ')}<h3>Ghi công</h3><p class="note">Nhân vật: Microsoft Rocketbox (MIT). Hoạt ảnh: Quaternius (CC0). Đá, gỗ, vật liệu nền: Poly Haven (CC0). Trên Sketchfab, giấy phép CC BY 4.0, đã giảm lưới và nén ảnh: Fishing Supplies Set (FrodoUndead), Blue Fishing Lure (davidg.dev), Coral (rkuhlf), Barramundi fish (Beeapo), Sailfish (Mateus Schwaab), Blue Marlin (An Evil Sonic), Northern Pike (Nullified), mahi mahi (fishdohnfish1019name), Spinning Reel (SiBeRiEIIIkA), Fishing Tackle Box (Sebastian Webster), Viet Boat (jojo_kyduyen), Old Boat (donnichols), Stilt house in DenHung (Wang Sh D), Stylized Lotus Flower (Kigha). Cá lóc: ffish.asia / floraZia.com (CC0). Âm thanh từ Wikimedia Commons, đã cắt và cân âm lượng: ếch đêm (ElemePodcast, CC BY 4.0), chim rừng sáng sớm (DivyaCM, CC BY 4.0), sóng biển (Luftrum, CC BY 3.0), ve (Ngguls, CC0), sóng bờ, suối, tiếng quẫy nước (earthcalling, stephan, gradha, phạm vi công cộng).</p></div></section>`;
+      <h3>Cách chơi</h3>${chk('holdToReel', 'Giữ chuột trái để thu dây (bỏ chọn: bấm để bật tắt)')}${chk('hintsAlways', 'Luôn hiện chỉ dẫn phím và bảng thông số (bỏ chọn: chỉ hiện mấy lần đầu)')}${chk('juice', 'Khựng hình lúc đóng lưỡi, quay chậm khi cá lớn nhảy')}${chk('freeRoam', 'Đi tự do mọi bản đồ')}${chk('relaxed', 'Câu thong thả: không chỉ tiêu, không nợ, bị bắt chỉ mất cá')}<h3>Ghi công</h3><p class="note">Nhân vật: Microsoft Rocketbox (MIT). Hoạt ảnh: Quaternius (CC0). Đá, gỗ, vật liệu nền: Poly Haven (CC0). Trên Sketchfab, giấy phép CC BY 4.0, đã giảm lưới và nén ảnh: Fishing Supplies Set (FrodoUndead), Blue Fishing Lure (davidg.dev), Coral (rkuhlf), Barramundi fish (Beeapo), Sailfish (Mateus Schwaab), Blue Marlin (An Evil Sonic), Northern Pike (Nullified), mahi mahi (fishdohnfish1019name), Spinning Reel (SiBeRiEIIIkA), Fishing Tackle Box (Sebastian Webster), Viet Boat (jojo_kyduyen), Old Boat (donnichols), Stilt house in DenHung (Wang Sh D), Stylized Lotus Flower (Kigha). Cá lóc: ffish.asia / floraZia.com (CC0). Âm thanh từ Wikimedia Commons, đã cắt và cân âm lượng: ếch đêm (ElemePodcast, CC BY 4.0), chim rừng sáng sớm (DivyaCM, CC BY 4.0), sóng biển (Luftrum, CC BY 3.0), ve (Ngguls, CC0), sóng bờ, suối, tiếng quẫy nước (earthcalling, stephan, gradha, phạm vi công cộng).</p></div></section>`;
   }
 
   private input(t: HTMLInputElement) {
@@ -104,7 +110,7 @@ export class Menus {
     if (!k) return;
     if (k === 'fov') { s.fov = Number(t.value); t.parentElement!.querySelector('output')!.textContent = `${s.fov}°`; }
     else if (k === 'volume') { s.volume = Number(t.value) / 100; t.parentElement!.querySelector('output')!.textContent = `${t.value}%`; }
-    else if (k === 'reflections' || k === 'autoRes' || k === 'holdToReel' || k === 'freeRoam' || k === 'hintsAlways' || k === 'juice') s[k] = t.checked;
+    else if (k === 'reflections' || k === 'autoRes' || k === 'holdToReel' || k === 'freeRoam' || k === 'relaxed' || k === 'hintsAlways' || k === 'juice') s[k] = t.checked;
     this.h.prog.saveSettings();
     this.h.settingsChanged();
     if (k === 'freeRoam' && this.tab === 'maps') this.render();
@@ -116,12 +122,12 @@ export class Menus {
     switch (b.dataset.a) {
       case 'tab': this.show(v as Tab); return;
       case 'resume': this.h.resume(); return;
-      case 'rest': this.h.rest(Number(v)); return;
+      case 'rest': if (!this.h.locked()) this.h.rest(Number(v)); return;
       case 'biome': this.biome = v; break;
       case 'logf': this.logFilter = v as 'all'; break;
-      case 'go': { const m = this.h.maps.find(q => q.mapId === v); if (m && p.canVisit(m, this.h.maps)) this.h.travel(m); return; }
+      case 'go': { if (this.h.locked()) return; const m = this.h.maps.find(q => q.mapId === v); if (m && p.canVisit(m, this.h.maps)) this.h.travel(m); return; }
       case 'slot': this.slot = Number(v); if (this.h.physics.phase === 'Idle') this.h.physics.equipSlot(this.slot); break;
-      case 'sell': if (p.sellBasket() > 0) this.h.coin(); break;
+      case 'debt': if (p.payDebt() > 0) { this.h.coin(); this.h.loadoutChanged(); } break;
       case 'up': if (p.buyUpgrade(this.slot, v as UpgradeKind)) { this.h.coin(); this.h.loadoutChanged(); } break;
       case 'lure':
         if (v && !p.state.ownedLures.includes(v)) { if (!p.buyLure(v)) break; this.h.coin(); }

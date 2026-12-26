@@ -2,7 +2,7 @@ import type { MapManifestRecord } from '../data/dataLoader';
 import type { CatchRecord } from '../ecosystem/ecosystem';
 import { bodyOf } from '../fish/fishBodies';
 import type { QuestState, SaveData, SaveStore } from '../save/saveStore';
-import { LURE_SHOP, MAX_TIER, requiredLevel, UpgradeKind, upgradePrice } from './catalog';
+import { BASE_PRICE, LURE_SHOP, MAX_TIER, requiredLevel, UpgradeKind, upgradePrice } from './catalog';
 
 export const formatVnd = (v: number) => Math.round(v).toLocaleString('vi-VN') + 'đ';
 
@@ -21,16 +21,19 @@ const POOL: QuestDef[] = [
   { id: 'q_release', kind: 'release', title: 'Thả về sông', desc: 'Thả 2 con cá sau khi câu', target: 2, rewardVnd: 600000 },
   { id: 'q_record', kind: 'record', title: 'Vượt chính mình', desc: 'Phá 2 kỷ lục cá nhân', target: 2, rewardVnd: 900000 }
 ];
-const PER_DAY = 4;
+const PER_NIGHT = 2;
 
-export const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** Chỉ tiêu một đêm: 800.000đ ở cấp 1, mỗi cấp thêm 200.000đ, tối đa 4 triệu. */
+export const quotaFor = (level: number) => Math.min(4000000, 800000 + (level - 1) * 200000);
+export const isNight = (h: number) => h >= 18 || h < 6;
+export interface DawnReport { n: number; ok: boolean; delivered: number; quota: number; added: number; misses: number; debt: number; held: number; penalty: boolean }
 
-/** Chọn nhiệm vụ theo ngày: cùng ngày luôn ra cùng bộ, qua ngày thì đổi. */
+/** Chọn việc phụ theo đêm: cùng một đêm luôn ra cùng bộ, qua đêm thì đổi. */
 export function questsFor(day: string): QuestState[] {
   let h = 2166136261;
   for (const c of day) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
   const pool = POOL.slice(), out: QuestDef[] = [];
-  while (out.length < PER_DAY) {
+  while (out.length < PER_NIGHT) {
     h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
     const q = pool.splice(h % pool.length, 1)[0];
     if (!out.some(o => o.id.split('_')[1] === q.id.split('_')[1])) out.push(q);
@@ -46,12 +49,13 @@ export class Progression {
   private sessionSpecies = new Set<string>();
   private sessionMaps = new Set<string>();
 
-  constructor(private store: SaveStore, private now: () => Date = () => new Date()) { this.refreshDaily(); }
+  constructor(private store: SaveStore) { this.refreshQuests(); }
   public get state(): SaveData { return this.store.data; }
 
-  public refreshDaily(): boolean {
-    const day = dayKey(this.now());
-    if (this.state.questDay === day && this.state.quests.length === PER_DAY) return false;
+  /** Hai việc phụ cho mỗi đêm trong game. */
+  public refreshQuests(): boolean {
+    const day = `dem-${this.state.night.n}`;
+    if (this.state.questDay === day && this.state.quests.length === PER_NIGHT) return false;
     this.state.questDay = day;
     this.state.quests = questsFor(day);
     this.sessionSpecies.clear();
@@ -99,28 +103,67 @@ export class Progression {
     return xp;
   }
   public get basketValue() { return this.state.basket.reduce((a, f) => a + f.valueVnd, 0); }
-  public sellBasket(): number {
-    const v = this.basketValue;
+  public get basketKg() { return this.state.basket.reduce((a, f) => a + f.weightKg, 0); }
+  /** Bán cả giỏ ở lối thoát. Tiền về túi mình, đồng thời tính vào chỉ tiêu đêm nay. */
+  public sellBasket(mult = 1): number {
+    const v = Math.round(this.basketValue * mult);
     this.state.cashVnd += v;
+    this.state.night.delivered += v;
     this.state.basket = [];
     this.store.touch();
     return v;
   }
-  /** Bị bắt: mất giỏ cá và nộp phạt. */
-  public caught(): { fine: number; lost: number } {
-    const fine = Math.min(this.state.cashVnd, 300000), lost = this.state.basket.length;
+  public get fine() { return this.state.settings.relaxed ? 0 : Math.min(this.state.cashVnd, Math.max(300000, Math.min(2000000, Math.round(this.state.cashVnd * 0.1 / 1000) * 1000))); }
+  /** Bị bắt: mất giỏ cá và nộp phạt 10% tiền mặt (300 nghìn tới 2 triệu). Xin tha thì khỏi nộp. */
+  public caught(pay = true): { fine: number; lost: number } {
+    const fine = pay ? this.fine : 0, lost = this.state.basket.length;
+    if (!pay) this.state.night.begged = true;
     this.state.cashVnd -= fine;
     this.state.basket = [];
     this.store.touch();
     return { fine, lost };
   }
   public escaped(): number {
-    this.state.cashVnd += 150000;
-    this.addXp(50);
+    this.addXp(80);
     this.advance('escape');
     this.store.touch();
-    return 150000;
+    return 80;
   }
+  /** Giỏ nhẹ và chưa xin lần nào trong đêm thì còn xin tha được. */
+  public get canBeg() { return this.basketKg < 5 && !this.state.night.begged; }
+
+  // ───── Độ nóng và hốc giấu cá ─────
+  public heatOf(mapId: string) { return this.state.heat[mapId] ?? 0; }
+  public addHeat(mapId: string, d: number) { const v = Math.max(0, Math.min(3, this.heatOf(mapId) + d)); if (v) this.state.heat[mapId] = v; else delete this.state.heat[mapId]; this.store.touch(); return v; }
+  public setHunted(mapId: string) { this.state.hunted = mapId; this.store.touch(); }
+  public stashOf(key: string) { return this.state.stash[key] ?? []; }
+  public hideFish(key: string) { const n = this.state.basket.length; this.state.stash[key] = [...this.stashOf(key), ...this.state.basket]; this.state.basket = []; this.store.touch(); return n; }
+  public takeFish(key: string) { const l = this.stashOf(key); this.state.basket.push(...l); delete this.state.stash[key]; this.store.touch(); return l.length; }
+  public loseStash(key: string) { const n = this.stashOf(key).length; delete this.state.stash[key]; this.store.touch(); return n; }
+
+  // ───── Chỉ tiêu mỗi đêm ─────
+  public startNight() {
+    const s = this.state; s.night.n++; s.night.active = true; s.night.begged = false; s.night.quota = quotaFor(s.level);
+    this.refreshQuests(); this.store.touch();
+  }
+  /** Trời sáng: đủ thì sạch, thiếu thì phần thiếu cộng 20% vào nợ. Hai đêm liền bị giữ cần, ba đêm liền vào màn phạt. */
+  public endNight(): DawnReport {
+    const s = this.state, g = s.night, short = Math.max(0, g.quota - g.delivered), ok = short === 0, delivered = g.delivered;
+    g.active = false; g.delivered = 0;
+    for (const k of Object.keys(s.heat)) this.addHeat(k, -1);
+    const added = ok ? 0 : Math.round(short * 1.2 / 1000) * 1000;
+    if (ok) { s.misses = 0; this.addXp(150); } else { s.debt += added; s.misses++; }
+    if (s.misses >= 2 && s.heldSlot < 0) { const u = s.upgrades, score = (i: number) => (u.rod[i] + u.reel[i] + u.line[i]) * 1e9 + BASE_PRICE[i]; s.heldSlot = [0, 1, 2, 3].reduce((a, i) => (score(i) > score(a) ? i : a), 0); }
+    if (s.misses >= 3) s.penalty = 'choose';
+    this.store.touch();
+    return { n: g.n, ok, delivered, quota: g.quota, added, misses: s.misses, debt: s.debt, held: s.heldSlot, penalty: s.penalty === 'choose' };
+  }
+  public setPenalty(p: SaveData['penalty']) { this.state.penalty = p; this.store.touch(); }
+  private clean() { const s = this.state; s.debt = 0; s.misses = 0; s.heldSlot = -1; s.penalty = ''; this.store.touch(); }
+  public payDebt(): number { const s = this.state, v = Math.min(s.cashVnd, s.debt); s.cashVnd -= v; s.debt -= v; if (s.debt <= 0 && v > 0) this.clean(); this.store.touch(); return v; }
+  /** Xong màn lao động: sạch nợ, lấy lại cần, không có tiền. */
+  public labourDone() { this.clean(); }
+  public heistWon(): number { this.clean(); this.state.cashVnd += 1000000; this.addXp(300); this.store.touch(); return 1000000; }
   public counterSurge() { this.addXp(12); this.advance('counter'); this.store.touch(); }
 
   public visitMap(mapId: string) {

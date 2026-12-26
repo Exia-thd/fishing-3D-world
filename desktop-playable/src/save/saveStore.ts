@@ -12,6 +12,10 @@ export interface QuestState {
 export interface SpeciesRecordEntry { count: number; bestKg: number; bestCm: number; mapName: string; firstAt: string }
 export interface BasketFish { speciesId: string; weightKg: number; lengthCm: number; morph: RareMorph; valueVnd: number }
 
+export interface NightState { n: number; active: boolean; delivered: number; quota: number; begged: boolean }
+/** Màn phạt: chọn một trong hai, đi lao động công ích, hoặc chuyến trả nợ. */
+export type Penalty = '' | 'choose' | 'labour' | 'heist';
+
 export interface SaveData {
   version: 2;
   cashVnd: number;
@@ -30,7 +34,21 @@ export interface SaveData {
   /** Số lần đã chỉ từng thao tác, và số trận thua liền gần nhất. */
   coach: Record<string, number>;
   lossStreak: number;
-  settings: { character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; hintsAlways: boolean; juice: boolean };
+  /** Giờ trong game, giữ lại để thoát giữa đêm thì lần sau chơi tiếp. */
+  clock: number;
+  night: NightState;
+  debt: number;
+  misses: number;
+  /** Bộ cần đang bị chủ nợ giữ, -1 là không. */
+  heldSlot: number;
+  penalty: Penalty;
+  /** Độ nóng 0..3 của từng bản đồ. */
+  heat: Record<string, number>;
+  /** Cá giấu ở hốc, khoá là "mã bản đồ:số hốc". */
+  stash: Record<string, BasketFish[]>;
+  /** Đang bị rượt ở bản đồ nào; tắt game giữa chừng thì vùng đó nóng thêm. */
+  hunted: string;
+  settings: { relaxed: boolean;  character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; hintsAlways: boolean; juice: boolean };
 }
 
 const KEY = 'abyssal_horizon_save_v2';
@@ -41,7 +59,8 @@ export function freshSave(): SaveData {
     version: 2, cashVnd: 1500000, xp: 0, level: 1, totalCaught: 0, visitedMaps: ['MAP_001'], questDay: '', quests: [],
     records: {}, basket: [], upgrades: { rod: [0, 0, 0, 0], reel: [0, 0, 0, 0], line: [0, 0, 0, 0] },
     ownedLures: [], slotLure: ['', '', '', ''], lastMapId: 'MAP_001', coach: {}, lossStreak: 0,
-    settings: { character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8, hintsAlways: false, juice: true }
+    clock: 16.5, night: { n: 0, active: false, delivered: 0, quota: 800000, begged: false }, debt: 0, misses: 0, heldSlot: -1, penalty: '', heat: {}, stash: {}, hunted: '',
+    settings: { relaxed: false, character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8, hintsAlways: false, juice: true }
   };
 }
 
@@ -54,6 +73,7 @@ export function parseSave(raw: string | null): SaveData {
   let p: Partial<SaveData>;
   try { p = JSON.parse(raw); } catch { return base; }
   if (!p || typeof p !== 'object') return base;
+  const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}), ng = obj(p.night);
   const four = (a: unknown) => [0, 1, 2, 3].map(i => Math.max(0, Math.min(3, Math.floor(num(Array.isArray(a) ? a[i] : 0, 0)))));
   return {
     ...base,
@@ -72,6 +92,14 @@ export function parseSave(raw: string | null): SaveData {
     lastMapId: typeof p.lastMapId === 'string' ? p.lastMapId : base.lastMapId,
     coach: Object.fromEntries(Object.entries(p.coach && typeof p.coach === 'object' ? p.coach : {}).filter(([, v]) => typeof v === 'number' && Number.isFinite(v))),
     lossStreak: Math.max(0, num(p.lossStreak, 0)),
+    clock: Math.max(0, Math.min(23.99, num(p.clock, base.clock))),
+    night: { n: Math.max(0, num(ng.n, 0)), active: ng.active === true, delivered: Math.max(0, num(ng.delivered, 0)), quota: Math.max(0, num(ng.quota, base.night.quota)), begged: ng.begged === true },
+    debt: Math.max(0, num(p.debt, 0)), misses: Math.max(0, Math.floor(num(p.misses, 0))),
+    heldSlot: Math.max(-1, Math.min(3, Math.floor(num(p.heldSlot, -1)))),
+    penalty: p.penalty === 'choose' || p.penalty === 'labour' || p.penalty === 'heist' ? p.penalty : '',
+    heat: Object.fromEntries(Object.entries(obj(p.heat)).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, Math.max(0, Math.min(3, v as number))])),
+    stash: Object.fromEntries(Object.entries(obj(p.stash)).filter(([, v]) => Array.isArray(v))) as SaveData['stash'],
+    hunted: typeof p.hunted === 'string' ? p.hunted : '',
     settings: { ...base.settings, ...(p.settings ?? {}) }
   };
 }

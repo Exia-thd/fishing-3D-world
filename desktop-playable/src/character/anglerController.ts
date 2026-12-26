@@ -3,6 +3,7 @@ import { FishingPhysicsEngine, simulateCastPreview } from '../physics/fishingPhy
 import type { WorldSceneBuilder } from '../world/worldBuilder';
 import type { RealisticAssetManager } from '../assets/assetManager';
 import type { FishBatch } from '../fish/fishMesh';
+import type { HideSpot } from '../world/zones';
 import { Humanoid } from './humanoid';
 
 export type CameraRigState = 'CR_Exploration' | 'CR_StealthSight' | 'CR_CastAimOTS' | 'CR_DynamicFight' | 'CR_UnderwaterCam' | 'CR_Showcase';
@@ -15,6 +16,10 @@ export const CHARACTER_PRESETS: Array<{ id: CharacterPresetId; label: string; de
 ];
 
 export interface MouseState { lmbDown: boolean; lmbHeld: boolean; lmbUp: boolean; rmbDown: boolean; rmbHeld: boolean }
+
+/** Chiếc xuồng người chơi lái được. */
+export interface Skiff { obj: THREE.Object3D; x: number; z: number; ry: number; v: number }
+export const BREATH_SEC = 20;
 
 const ROD_SEGS = 40;
 const LINE_PTS = 24;
@@ -59,6 +64,29 @@ export class NarakaAnglerController {
   private aim: { yaw: number; pitch: number } | null = null;
   /** Con cá đang theo mồi, để camera dưới nước lấy cả hai vào khung. */
   public followFish: THREE.Vector3 | null = null;
+
+  // ───── Trốn chạy ─────
+  public swimming = false;
+  public diving = false;
+  public breath01 = 1;
+  /** Chạy hết hơi: chỉ còn lết tới khi hồi được một phần ba sức. */
+  public exhausted = false;
+  public hidden: HideSpot | null = null;
+  public skiff: Skiff | null = null;
+  /** Số ký cá đang vác, càng nặng càng chậm. */
+  public carryKg = 0;
+  /** Vừa quẳng bao cá: nhẹ người, chạy nhanh hơn trong chốc lát. */
+  public boostT = 0;
+  /** Bị níu áo: không cử động được. */
+  public frozen = false;
+  public velocity = { x: 0, z: 0 };
+  /** Đứng yên và giữ Space trong lúc nấp. */
+  public hush = false;
+  /** Nước lạnh cóng: bơi mất sức nhanh gấp đôi. */
+  public coldWater = false;
+  public onNoise?: (radiusM: number) => void;
+  public onSplashIn?: (big: number) => void;
+  private stashedBySwim = false;
 
   private velY = 0;
   private rollTimer = 0;
@@ -131,7 +159,28 @@ export class NarakaAnglerController {
     this.velY = 0;
     this.isCrouching = false;
     this.rollTimer = 0;
+    this.leaveAll();
+    this.stamina = 100;
     this.pivot.copy(this.root.position).add(new THREE.Vector3(0, 1.55, 0));
+  }
+
+  private leaveAll() { this.swimming = this.diving = this.exhausted = this.frozen = this.hush = false; this.hidden = null; this.skiff = null; this.breath01 = 1; this.boostT = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.setBody(true); }
+  private setBody(on: boolean) { if (this.human) this.human.root.visible = on; }
+  private putAway() { if (this.physics.phase !== 'Idle') this.physics.resetToIdle(); if (!this.rodStashed) { this.rodStashed = true; this.stashedBySwim = true; } }
+
+  public enterHide(h: HideSpot) { this.putAway(); this.hidden = h; this.isCrouching = true; this.rollTimer = 0; this.velY = 0; this.velocity = { x: 0, z: 0 }; this.root.position.set(h.x, h.y, h.z); this.setBody(false); }
+  public leaveHide() {
+    const h = this.hidden; if (!h) return;
+    this.hidden = null; this.hush = false; this.setBody(true); this.root.position.set(h.ax, this.world.sampleSurfaceWithRocks(h.ax, h.az), h.az);
+    if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; }
+  }
+  public enterSkiff(b: Skiff) { this.skiff = b; this.swimming = this.diving = false; this.isCrouching = false; this.velY = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.root.rotation.y = b.ry; }
+  /** Bước lên bờ gần nhất; quanh đó không có chỗ đứng thì nhảy xuống nước. */
+  public leaveSkiff() {
+    const b = this.skiff; if (!b) return; this.skiff = null; b.v = 0;
+    if (this.physics.phase !== 'Idle') this.physics.resetToIdle();
+    for (let d = 1.2; d < 4; d += 0.4) for (let a = 0; a < 12; a++) { const x = b.x + Math.sin(a * 0.524) * d, z = b.z + Math.cos(a * 0.524) * d, y = this.world.sampleSurfaceWithRocks(x, z); if (y > -0.7 && y < 1.6 && !this.world.blocked(x, z, y)) { this.root.position.set(x, y, z); return; } }
+    this.root.position.set(b.x + Math.cos(b.ry) * 1.3, -1, b.z - Math.sin(b.ry) * 1.3); this.onSplashIn?.(0.8);
   }
 
   /** Mất tiêu điểm cửa sổ hoặc mở menu: nhả mọi thứ đang giữ. */
@@ -243,6 +292,10 @@ export class NarakaAnglerController {
       this.tickShowcase(dt);
       return;
     }
+    if (this.frozen) { this.velocity = { x: 0, z: 0 }; this.animate(dt, 0); this.updateRod(dt, mouse); this.tickCamera(dt, look, false); return; }
+    if (this.hidden) { this.tickHidden(dt, keys, look); this.updateRod(dt, mouse); return; }
+    if (this.skiff) { this.tickSkiff(dt, keys, pressed, look, mouse, sunElevDeg); return; }
+    this.boostT = Math.max(0, this.boostT - dt);
     const phase0 = this.physics.phase;
     const fighting = phase0 === 'FishHooked';
     const moveF = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
@@ -253,7 +306,8 @@ export class NarakaAnglerController {
     const shiftTap = pressed.has('ShiftLeft') || pressed.has('ShiftRight');
     let crouchPressed = pressed.has('KeyC') || pressed.has('ControlLeft');
 
-    if (pressed.has('KeyX')) {
+    if (pressed.has('KeyX') && !this.swimming) {
+      this.stashedBySwim = false;
       this.rodStashed = !this.rodStashed;
       if (this.rodStashed && this.physics.phase !== 'Idle') this.physics.resetToIdle();
     }
@@ -272,11 +326,12 @@ export class NarakaAnglerController {
     if (move.lengthSq() > 1) move.normalize();
     const moving = move.lengthSq() > 0.04;
 
-    if (crouchPressed) this.isCrouching = !this.isCrouching;
+    if (this.swimming) { if (crouchPressed) this.diving = !this.diving && this.breath01 > 0.15; }
+    else if (crouchPressed) this.isCrouching = !this.isCrouching;
 
     // Giữ Shift để chạy, bấm đúp Shift để lộn.
     if (shiftTap) {
-      if (this.clock - this.lastShiftTap < 0.28 && this.rollTimer <= 0 && this.grounded && this.stamina >= 12 && !fighting) {
+      if (this.clock - this.lastShiftTap < 0.28 && this.rollTimer <= 0 && this.grounded && !this.swimming && this.stamina >= 12 && !fighting) {
         this.stamina -= 12;
         this.regenDelay = 0.7;
         this.rollTimer = this.rollDuration;
@@ -284,7 +339,7 @@ export class NarakaAnglerController {
         this.lastShiftTap = -9;
       } else this.lastShiftTap = this.clock;
     }
-    if (pressed.has('Space') && this.grounded && this.rollTimer <= 0) {
+    if (pressed.has('Space') && this.grounded && !this.swimming && this.rollTimer <= 0) {
       this.velY = 5.6;
       this.grounded = false;
       this.isCrouching = false;
@@ -298,12 +353,15 @@ export class NarakaAnglerController {
       speed = 6.4 * (1 - u * u * 0.6);
       vel.copy(this.rollDir).multiplyScalar(speed);
     } else {
-      const sprint = sprintHeld && moving && !this.isCrouching && this.stamina > 2 && !fighting;
-      const max = this.isCrouching ? 1.7 : sprint ? 6.4 : 3.1;
-      speed = move.length() * max * (fighting ? 0.45 : this.physics.phase === 'ChargingCast' ? 0.4 : 1) * (this.root.position.y < -0.05 ? 0.6 : 1);
+      if (this.stamina <= 1) this.exhausted = true; else if (this.stamina > 33) this.exhausted = false;
+      const sprint = sprintHeld && moving && !this.isCrouching && !fighting, load = 1 - Math.min(0.26, this.carryKg / 170);
+      const max = this.swimming ? (sprint && !this.exhausted ? 2.1 : 1.6) : this.isCrouching ? 1.7 : sprint ? (this.exhausted ? 4.3 : 6.4) * load * (this.boostT > 0 ? 1.1 : 1) : 3.1;
+      speed = move.length() * max * (fighting ? 0.45 : this.physics.phase === 'ChargingCast' ? 0.4 : 1) * (this.root.position.y < -0.05 && !this.swimming ? 0.6 : 1);
       if (moving) vel.copy(move).normalize().multiplyScalar(speed);
     }
-    this.move(dt, vel, keys);
+    const x0 = this.root.position.x, z0 = this.root.position.z;
+    if (this.swimming) this.swim(dt, vel, keys); else this.move(dt, vel, keys);
+    this.velocity = { x: (this.root.position.x - x0) / dt, z: (this.root.position.z - z0) / dt };
 
     // Hướng mặt
     let face: number | null = null;
@@ -318,6 +376,54 @@ export class NarakaAnglerController {
     this.animate(dt, speed);
     this.updateRod(dt, mouse);
     this.tickCamera(dt, look, keys.has('AltLeft') || keys.has('AltRight'));
+  }
+
+  /** Trong chỗ nấp: không thấy người, chỉ xoay máy nhìn quanh. Giữ Space để nín thở. */
+  private tickHidden(dt: number, keys: Set<string>, look: { x: number; y: number }) {
+    this.velocity = { x: 0, z: 0 }; this.hush = keys.has('Space') && Math.abs(look.x) + Math.abs(look.y) < 60;
+    this.stamina = Math.min(100, this.stamina + 16 * dt); if (this.stamina > 33) this.exhausted = false;
+    this.noiseRadiusM = damp(this.noiseRadiusM, 0.4, 7, dt); this.shadow01 = damp(this.shadow01, 0.1, 6, dt); this.surfaceLabel = 'Đang nấp';
+    this.tickCamera(dt, look, false);
+  }
+
+  private tickSkiff(dt: number, keys: Set<string>, pressed: Set<string>, look: { x: number; y: number }, mouse: MouseState, sunElevDeg: number) {
+    const b = this.skiff!, idle = this.physics.phase === 'Idle';
+    if (pressed.has('KeyX')) { this.stashedBySwim = false; this.rodStashed = !this.rodStashed; if (this.rodStashed && !idle) this.physics.resetToIdle(); }
+    if (!this.rodStashed) { if (this.physics.phase === 'ChargingCast' && mouse.rmbDown) this.physics.cancelChargeCast(); else this.handleFishing(mouse, pressed); }
+    const f = idle ? (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 0.5 : 0) : 0, turn = idle ? (keys.has('KeyA') ? 1 : 0) - (keys.has('KeyD') ? 1 : 0) : 0;
+    this.physics.fightLean = this.physics.phase === 'FishHooked' ? (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) : 0;
+    const fast = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && f > 0 && this.stamina > 2;
+    b.v += (f * (fast ? 5.5 : 4) - b.v) * (1 - Math.exp(-(f ? 0.9 : 0.6) * dt)); b.ry += turn * dt * (0.55 + Math.min(1, Math.abs(b.v) * 0.3) * 0.5);
+    const nx = b.x + Math.sin(b.ry) * b.v * dt, nz = b.z + Math.cos(b.ry) * b.v * dt, q = this.world.walkBounds;
+    if (nx > q.minX && nx < q.maxX && nz > q.minZ && nz < q.maxZ && this.world.sampleTerrainHeight(nx + Math.sin(b.ry) * 1.4, nz + Math.cos(b.ry) * 1.4) < -0.4 && !this.world.blocked(nx, nz, 0)) { this.velocity = { x: (nx - b.x) / dt, z: (nz - b.z) / dt }; b.x = nx; b.z = nz; } else { b.v *= 0.4; this.velocity = { x: 0, z: 0 }; }
+    this.stamina = THREE.MathUtils.clamp(this.stamina + (fast ? -7 : 13) * dt, 0, 100); if (this.stamina > 33) this.exhausted = false;
+    const wave = this.world.waveHeight(b.x, b.z);
+    b.obj.position.set(b.x, wave + 0.04, b.z); b.obj.rotation.set(-b.v * 0.008, b.ry, turn * 0.03);
+    this.root.position.set(b.x - Math.sin(b.ry) * 0.35, wave + 0.16, b.z - Math.cos(b.ry) * 0.35);
+    const p = this.physics.phase, toLure = p === 'LureInWater' || p === 'BiteWindow' || p === 'FishHooked', d = this.physics.lurePos.clone().sub(this.root.position);
+    this.root.rotation.y = this.lerpAngle(this.root.rotation.y, toLure ? Math.atan2(d.x, d.z) : p === 'Idle' ? b.ry : this.yaw, 1 - Math.exp(-7 * dt));
+    if (pressed.has('KeyC') && idle) this.isCrouching = !this.isCrouching;
+    this.updateStealthStats(dt, 0, false, 0, sunElevDeg); this.noiseRadiusM = 1.2 + Math.abs(b.v) * 1.3; this.surfaceLabel = 'Trên xuồng';
+    this.grounded = true; this.animate(dt, 0); this.updateRod(dt, mouse); this.tickCamera(dt, look, keys.has('AltLeft') || keys.has('AltRight'));
+  }
+
+  private startSwim() { this.swimming = true; this.isCrouching = false; this.rollTimer = 0; this.putAway(); this.onSplashIn?.(this.velY < -3 ? 1.4 : 0.6); this.onNoise?.(this.velY < -3 ? 18 : 6); this.velY = 0; this.grounded = true; }
+  private swim(dt: number, vel: THREE.Vector3, keys: Set<string>) {
+    const pos = this.root.position, b = this.world.walkBounds;
+    const go = (x: number, z: number) => {
+      const s = this.world.sampleSurfaceWithRocks(x, z);
+      if (this.world.blocked(x, z, 0)) return false;
+      if (s > -0.1) { if (s - pos.y > (this.diving ? 0 : 3.2) || (s > 0.35 && !keys.has('Space'))) return false; this.swimming = this.diving = false; pos.set(x, s, z); if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } return true; }
+      pos.x = x; pos.z = z; return true;
+    };
+    const nx = THREE.MathUtils.clamp(pos.x + vel.x * dt, b.minX, b.maxX), nz = THREE.MathUtils.clamp(pos.z + vel.z * dt, b.minZ, b.maxZ);
+    if (!go(nx, nz) && !go(nx, pos.z)) go(pos.x, nz);
+    if (!this.swimming) return;
+    const bed = this.world.sampleSurfaceWithRocks(pos.x, pos.z);
+    if (bed > -0.95) { this.swimming = this.diving = false; pos.y = bed; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } return; }
+    if (this.diving) { this.breath01 -= dt / BREATH_SEC; if (this.breath01 <= 0) { this.breath01 = 0; this.diving = false; this.onNoise?.(8); this.onSplashIn?.(0.4); } }
+    else this.breath01 = Math.min(1, this.breath01 + dt / 5);
+    pos.y = damp(pos.y, this.diving ? Math.max(bed + 0.1, -2.9) : Math.max(bed, -1.45 + this.world.waveHeight(pos.x, pos.z)), 5, dt);
   }
 
   private handleFishing(mouse: MouseState, pressed: Set<string>) {
@@ -352,7 +458,7 @@ export class NarakaAnglerController {
     this.isClimbing = false;
     const tryStep = (nx: number, nz: number) => {
       const surf = this.world.sampleSurfaceWithRocks(nx, nz);
-      if (surf < -1.0) return false; // nước sâu quá thắt lưng
+      if (surf < -1.0) { if (this.world.layout.small) return false; pos.x = nx; pos.z = nz; if (pos.y < 0.4 || !this.grounded) { if (pos.y < 0.1) this.startSwim(); } return true; } // quá thắt lưng thì bơi
       if (this.world.blocked(nx, nz, pos.y)) return false;
       const up = surf - pos.y;
       if (up <= 0.55) { pos.x = nx; pos.z = nz; return true; }
@@ -369,12 +475,14 @@ export class NarakaAnglerController {
     const nx = THREE.MathUtils.clamp(pos.x + vel.x * dt, b.minX, b.maxX), nz = THREE.MathUtils.clamp(pos.z + vel.z * dt, b.minZ, b.maxZ);
     if (vel.lengthSq() > 0 && !tryStep(nx, nz) && !tryStep(nx, pos.z)) tryStep(pos.x, nz);
     const ground = this.world.sampleSurfaceWithRocks(pos.x, pos.z);
+    if (ground < -1.0 && pos.y < -0.6 && !this.world.layout.small) { this.startSwim(); return; }
     if (!this.isClimbing) {
       this.velY -= 17 * dt;
       pos.y += this.velY * dt;
       if (pos.y <= ground || (this.grounded && pos.y - ground < 0.35 && this.velY <= 0)) {
         pos.y = this.grounded ? damp(pos.y, ground, 22, dt) : ground;
         if (pos.y < ground) pos.y = ground;
+        if (!this.grounded && this.velY < -4) this.onNoise?.(this.surfaceLabel === 'Sàn gỗ / đá' ? 10 : 6);
         this.velY = 0;
         this.grounded = true;
         this.airTime = 0;
@@ -385,16 +493,18 @@ export class NarakaAnglerController {
   private updateStealthStats(dt: number, speed: number, sprint: boolean, hookedKg: number, sunElevDeg: number) {
     const y = this.root.position.y;
     const wading = y < 0.02;
-    this.surfaceLabel = wading ? 'Lội nước' : this.world.surfaceNameAt(this.root.position.x, this.root.position.z);
+    this.surfaceLabel = this.swimming ? (this.diving ? 'Lặn' : 'Bơi') : wading ? 'Lội nước' : this.world.surfaceNameAt(this.root.position.x, this.root.position.z);
     let drain = 0;
-    if (sprint && !this.isCrouching && speed > 4) drain += 11;
+    if (this.swimming) drain += (sprint ? 9 : speed > 0.2 ? 3.2 : 1.2) * (this.coldWater ? 2 : 1);
+    if (sprint && !this.isCrouching && !this.exhausted && speed > 4) drain += 9.5 * (this.boostT > 0 ? 0.6 : 1);
     if (this.isClimbing) drain += 18;
     if (hookedKg > 20 && this.physics.lineTensionKg > 4) drain += Math.min(14, this.physics.lineTensionKg * 0.5);
     if (drain > 0) { this.stamina = Math.max(0, this.stamina - drain * dt); this.regenDelay = 0.75; }
     else if (this.regenDelay > 0) this.regenDelay -= dt;
-    else this.stamina = Math.min(100, this.stamina + (this.isCrouching ? 20 : 15) * dt);
+    else this.stamina = Math.min(100, this.stamina + (this.isCrouching ? 20 : this.exhausted && speed > 3.4 ? 6 : 15) * dt);
     const stance = this.isCrouching ? 0.35 : sprint ? 1.5 : 1;
     this.noiseRadiusM = damp(this.noiseRadiusM, THREE.MathUtils.clamp((0.8 + speed * 2) * (wading ? 1.9 : 1.2) * stance, 0.6, 24), 7, dt);
+    if (this.swimming) this.noiseRadiusM = this.diving ? 0.4 : 2 + speed * 3;
     // 1 = phơi giữa nắng, ~0.15 = đêm tối
     const light = 0.18 + 0.82 * THREE.MathUtils.smoothstep(sunElevDeg, -6, 25);
     const cover = this.world.coverAt(this.root.position.x, this.root.position.z);
@@ -404,7 +514,10 @@ export class NarakaAnglerController {
   private animate(dt: number, speed: number) {
     const h = this.human;
     if (!h) return;
-    if (this.rollTimer > 0) h.play('roll', h.duration('roll') / this.rollDuration, 0.08, true);
+    const flat = this.swimming && speed > 0.3 ? 1 : 0; // bơi thì duỗi người nằm sấp trên mặt nước
+    h.root.rotation.x = damp(h.root.rotation.x, flat * 1.32, 6, dt); h.root.position.y = damp(h.root.position.y, flat * 1.12, 6, dt); h.root.position.z = damp(h.root.position.z, -flat * 0.9, 6, dt);
+    if (this.swimming) h.play(flat ? 'jog' : 'walk', flat ? 0.75 : 0.5, 0.3);
+    else if (this.rollTimer > 0) h.play('roll', h.duration('roll') / this.rollDuration, 0.08, true);
     else if (!this.grounded || this.isClimbing) h.play('jump_loop', 1, 0.15);
     else if (this.isCrouching) speed > 0.2 ? h.play('crouch_walk', speed / 1.5, 0.2) : h.play('crouch_idle', 1, 0.25);
     else if (speed > 4.6) h.play('sprint', speed / 6.2, 0.18);
@@ -643,6 +756,7 @@ export class NarakaAnglerController {
       const k = Math.min(1, this.physics.lastElastica.tipDeflectionDeg / 95);
       boom = 4.1 + k * 0.6; shoulder = 1.05 + k * 0.1; height = 1.8; fov += this.physics.fight?.stage === 'Run' ? 4 : k * 2;
     }
+    if (this.hidden) { boom = 4.4; shoulder = 0.3; height = 1.9; } else if (this.swimming) { boom = 4; height = 2.1; } else if (this.skiff) { boom = Math.max(boom, 4.6); height += 0.3; }
     this.boom = damp(this.boom, boom, 6.5, dt);
     this.fov = damp(this.fov, fov, 6.5, dt);
 
@@ -655,7 +769,7 @@ export class NarakaAnglerController {
     this.pivot.z = damp(this.pivot.z, want.z, 18, dt);
 
     // Vào gần thì tức thì, lùi ra thì từ từ, để không xuyên cây đá mà cũng không giật.
-    const clear = this.world.cameraClearance(this.pivot, dir.clone().negate(), this.boom);
+    const clear = this.hidden ? this.boom : this.world.cameraClearance(this.pivot, dir.clone().negate(), this.boom);
     this.boomClear = clear < this.boomClear ? clear : damp(this.boomClear, clear, 4, dt);
     const eye = this.pivot.clone().addScaledVector(dir, -this.boomClear);
     eye.y = Math.max(eye.y, this.world.sampleTerrainHeight(eye.x, eye.z) + 0.35, 0.28);

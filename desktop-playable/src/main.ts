@@ -11,8 +11,12 @@ import { LiveScopeSonar, SONAR_LABEL, SonarInput } from './sonar/liveScopeSonar'
 import { FishingAudioSynth } from './audio/soundSynth';
 import { RealisticAssetManager } from './assets/assetManager';
 import { PatrolGuardSystem } from './stealth/patrolGuardSystem';
+import type { Panel } from './heist/trip';
+import { HIDE_VI } from './world/zones';
+import { Trip } from './heist/trip';
+import { drawPaperMap } from './ui/paperMap';
 import { SaveStore } from './save/saveStore';
-import { formatVnd, Progression } from './progress/progression';
+import { formatVnd, isNight, Progression } from './progress/progression';
 import { applyLoadouts } from './progress/catalog';
 import { Hud } from './ui/hud';
 import { Coach } from './ui/coach';
@@ -50,6 +54,13 @@ async function bootstrap() {
   const fishSys = new TwoTierFishSystem(scene, species, eco, physics);
   const angler = new NarakaAnglerController(scene, camera, physics, world, assets);
   const guards = new PatrolGuardSystem(scene, assets, world);
+  const trip = new Trip({
+    world, angler, guards, prog, physics, eco, fish: fishSys, scene, mapId: () => current.mapId,
+    toast: (m, k, sec) => hud.toast(m, k, sec), panel: p => showPanel(p),
+    sound: k => ({ coin: () => audio.playCoin(), grab: () => audio.playGrab(), free: () => audio.playFree(), throw: () => audio.playThrow(), land: () => audio.playSplash(0.5), pick: () => audio.playPick() })[k](),
+    loadoutChanged: () => applyLoadouts(physics, prog.state), openMap: () => openMenu('maps'), reload: () => void travel(current)
+  });
+  fishSys.richAt = (x, z) => { let b = 0, d0 = 1e9; for (const q of world.layout.zones) { const d = Math.hypot(q.x - x, q.z - z); if (d < d0) { d0 = d; b = q.rich; } } return b; };
   applyLoadouts(physics, prog.state);
 
   hud.load('Đang gọi cần thủ dậy…', 25);
@@ -83,7 +94,11 @@ async function bootstrap() {
   physics.onEvent = (m, k) => { if (k !== 'info' && k !== 'alert') hud.toast(m, k); }; // 'alert' đã có khung riêng giữa màn hình
   fishSys.onEvent = (m, k) => hud.toast(m, k);
   guards.onEvent = (m, k) => hud.toast(m, k);
-  physics.onSplashdown = () => { world.spawnSplash(physics.lurePos, 0.8); audio.playSplash(0.7); };
+  guards.onBark = (m, d) => hud.bark(m, d);
+  guards.onRadio = () => audio.playRadio();
+  guards.onWhistle = () => { audio.playWhistle(); angler.shake(0.3); };
+  angler.onSplashIn = v => { world.spawnSplash(angler.root.position.clone().setY(0), v); audio.playSplash(v); };
+  physics.onSplashdown = () => { world.spawnSplash(physics.lurePos, 0.8); audio.playSplash(0.7); guards.noise(physics.lurePos.x, physics.lurePos.z, 6); };
   physics.onCounterSurgePrompt = () => { audio.playCounterSurgeAlert(); angler.shake(0.35); };
   physics.onCounterSurge = () => prog.counterSurge();
   const snapped = physics.onLineSnapped;
@@ -101,6 +116,7 @@ async function bootstrap() {
   // Cá ra dấu trước khi chạy, đổi hướng, lắc đầu: nước sôi lên, cần rung, có tiếng.
   physics.onTell = kind => {
     const at = fishSys.heroPos.clone().setY(0);
+    if (kind === 'shake') guards.noise(at.x, at.z, 12);
     world.spawnRipple(at, kind === 'shake' ? 0.9 : 0.6);
     if (kind !== 'turn' && fishSys.heroPos.y > -3) world.spawnSplash(at, kind === 'shake' ? 0.35 : 0.5);
     audio.playTell(kind);
@@ -108,7 +124,7 @@ async function bootstrap() {
   // Khựng hình và quay chậm chỉ chạm vào thời gian của game, không đụng tới nhịp vẽ.
   let stopT = 0, slowT = 0, slowCd = 0, hadFight = false;
   const jumped = physics.onJump;
-  physics.onJump = () => { jumped?.(); if (cfg.juice && slowCd <= 0 && fishSys.heroWeightKg > 4) { slowT = 0.5; slowCd = 9; } };
+  physics.onJump = () => { jumped?.(); guards.noise(fishSys.heroPos.x, fishSys.heroPos.z, 18); if (cfg.juice && slowCd <= 0 && fishSys.heroWeightKg > 4) { slowT = 0.5; slowCd = 9; } };
   const timeScale = (dt: number) => {
     slowCd -= dt;
     if (stopT > 0) { stopT -= dt; return 0.04; }
@@ -127,7 +143,7 @@ async function bootstrap() {
   };
   const finishCatch = (keep: boolean) => {
     if (!shown) return;
-    if (keep) { prog.keepFish(shown); hud.toast(`${shown.species.commonNameVI} vào giỏ. Bán ở cửa hàng [B].`, 'good'); }
+    if (keep) { prog.keepFish(shown); hud.toast(`${shown.species.commonNameVI} vào giỏ. Mang ra lối thoát để bán, bản đồ [M] có đánh dấu.`, 'good'); }
     else {
       const xp = prog.releaseFish(shown);
       hud.toast(`Đã thả ${shown.species.commonNameVI}. Nhận ${xp} kinh nghiệm.`, 'good');
@@ -142,14 +158,44 @@ async function bootstrap() {
 
   prog.onQuestCompleted = q => { audio.playCoin(); hud.toast(`Xong nhiệm vụ "${q.title}", thưởng ${formatVnd(q.rewardVnd)}`, 'good', 6); };
   prog.onLevelUp = l => hud.toast(`Lên cấp ${l}! Có thể đã mở thêm bản đồ [M].`, 'good', 6);
-  guards.onPlayerCaught = () => {
-    const { fine, lost } = prog.caught();
-    if (shown) { shown = null; angler.hideCatch(); hud.card(null); }
-    physics.resetToIdle();
-    angler.resetPosition();
-    hud.toast(`Bị bảo vệ bắt! Phạt ${formatVnd(fine)}${lost ? ` và tịch thu ${lost} con cá trong giỏ` : ''}.`, 'alert', 7);
+  // ───── Đêm, chỉ tiêu và màn phạt ─────
+  const queue: Panel[] = [];
+  const showPanel = (p: Panel) => {
+    if (hud.panelOpen) { queue.push(p); return; }
+    clearInput(); document.exitPointerLock();
+    hud.panel(p, () => { const n = queue.shift(); if (n) showPanel(n); else setTimeout(() => { if (!hud.panelOpen) lock(); }); });
   };
-  guards.onPlayerEscaped = () => hud.toast(`Cắt đuôi được bảo vệ, thưởng ${formatVnd(prog.escaped())}`, 'good');
+  const penaltyPanel = () => showPanel({
+    title: 'Ba đêm liền không đủ cá', tone: 'bad', body: `<p>Đầu nậu hết kiên nhẫn. Nợ ${formatVnd(prog.state.debt)}. Chọn cách trả:</p><p>Cấp, sổ cá, bản đồ và đồ đã mua vẫn giữ nguyên, chọn cách nào cũng sạch nợ được.</p>`,
+    buttons: [
+      { label: 'Đi lao động công ích: nhặt 12 món rác, xoá hết nợ, không có tiền', act: () => { prog.setPenalty('labour'); eco.timeOfDay = 7; void travel(current); } },
+      { label: 'Chuyến trả nợ: một đêm truy quét gắt nhất, đồ nghề cơ bản, mang ra một con cá lớn', act: () => { prog.setPenalty('heist'); eco.timeOfDay = 20; prog.state.basket = []; applyLoadouts(physics, prog.state); void travel(current); } }
+    ]
+  });
+  const settleDawn = () => {
+    const d = prog.endNight(); applyLoadouts(physics, prog.state);
+    showPanel({
+      title: d.ok ? `Đêm ${d.n}: đủ chỉ tiêu` : `Đêm ${d.n}: hụt chỉ tiêu`, tone: d.ok ? 'good' : 'bad',
+      body: `<ul><li>Đã giao <b>${formatVnd(d.delivered)}</b> trên ${formatVnd(d.quota)}</li>${d.ok ? '' : `<li>Phần thiếu cộng 20%, nợ thêm <b>${formatVnd(d.added)}</b>. Tổng nợ ${formatVnd(d.debt)}</li>`}${!d.ok && d.misses === 1 ? '<li>Hụt thêm đêm nữa là bị giữ một bộ cần</li>' : ''}${d.misses === 2 ? `<li>Bị giữ bộ ${physics.slots[d.held]?.slotName.split('(')[0].replace(/^[^:]*:\s*/, '').trim()} tới khi trả đủ nợ, trả ở màn hình tạm dừng</li>` : ''}</ul>`,
+      buttons: [{ label: 'Tiếp tục', act: () => { if (d.penalty) penaltyPanel(); } }]
+    });
+  };
+  /** Theo dõi đồng hồ: 18 giờ mở đêm mới, 6 giờ sáng chốt sổ. */
+  const watchClock = () => {
+    const st = prog.state, h = eco.timeOfDay; st.clock = h;
+    if (st.settings.relaxed && !st.penalty) { if (st.night.active) { st.night.active = false; st.night.delivered = 0; } return; }
+    if (st.penalty === 'heist') { if (!isNight(h)) { eco.timeOfDay = 20; trip.heistTimeout(); } return; }
+    if (st.penalty) return;
+    if (!st.night.active && h >= 18) { prog.startNight(); hud.toast(`Đêm ${st.night.n} bắt đầu. Phải giao ${formatVnd(st.night.quota)} tiền cá trước 6 giờ sáng.`, 'alert', 7); }
+    else if (st.night.active && !isNight(h)) settleDawn();
+  };
+  const rest = (h: number) => {
+    const from = eco.timeOfDay, fwd = (h - from + 24) % 24; physics.resetToIdle();
+    const over = prog.state.night.active && fwd >= (6 - from + 24) % 24;
+    eco.timeOfDay = h; menus.show('none');
+    if (over) settleDawn(); else lock();
+    watchClock(); guards.stand(20); angler.resetPosition();
+  };
 
   // ───── Bản đồ ─────
   let current: MapManifestRecord = maps.find(m => m.mapId === prog.state.lastMapId) ?? maps[0];
@@ -160,6 +206,8 @@ async function bootstrap() {
     renderer.compile(what, camera, scene);
     renderer.setRenderTarget(null);
   };
+  /** Chuyến trả nợ luôn chơi ở mức nóng nhất. */
+  const heatNow = () => (prog.state.penalty === 'heist' ? 3 : prog.heatOf(current.mapId));
   const loadMap = async (map: MapManifestRecord) => {
     loading = true;
     angler.releaseInput();
@@ -174,7 +222,9 @@ async function bootstrap() {
     angler.resetPosition();
     sonar.reset();
     fishSys.populateForMap(map, world.submergedSnags, world.sampleTerrainHeight);
-    await guards.spawnForMap(world.patrolWaypoints);
+    if (prog.state.hunted === map.mapId) { prog.setHunted(''); prog.addHeat(map.mapId, 1); hud.toast('Lần trước bỏ chạy giữa chừng, vùng này nóng thêm một nấc.', 'warn', 6); }
+    await guards.spawnForMap(heatNow());
+    trip.begin(true);
     guards.group.visible = true;
     prog.visitMap(map.mapId);
     step(1 / 60);
@@ -207,8 +257,9 @@ async function bootstrap() {
   const resume = () => { menus.show('none'); lock(); };
   const menus: Menus = new Menus({
     maps, species, prog, store, physics, currentMap: () => current, info: () => hud.gpuLine,
-    travel: m => void travel(m), resume,
-    rest: h => { eco.timeOfDay = h; physics.resetToIdle(); resume(); },
+    travel: m => void travel(m), resume, rest,
+    chart: c => drawPaperMap(c, world, { player: { x: angler.root.position.x, z: angler.root.position.z, yaw: angler.yaw }, watched: trip.knowsWatched ? guards.watchedExit : -1, heat: heatNow(), stashed: i => prog.stashOf(`${current.mapId}:${i}`).length }),
+    locked: () => (guards.alarmed ? 'Đang bị truy đuổi, cắt đuôi xong mới nghỉ hoặc đi nơi khác được.' : prog.state.penalty ? 'Đang trong màn phạt, xong mới nghỉ hoặc đi nơi khác được.' : ''),
     loadoutChanged: () => applyLoadouts(physics, prog.state), settingsChanged: applySettings, setCharacter, coin: () => audio.playCoin()
   });
 
@@ -216,16 +267,17 @@ async function bootstrap() {
     const was = locked;
     locked = document.pointerLockElement === canvas;
     // Bấm Esc: trình duyệt tự nhả chuột, mở luôn màn hình tạm dừng.
-    if (was && !locked && !menus.open && !title && !loading) openMenu('pause');
+    if (was && !locked && !menus.open && !hud.panelOpen && !title && !loading) openMenu('pause');
   });
-  canvas.addEventListener('click', () => { if (!locked && !loading) lock(); });
+  canvas.addEventListener('click', () => { if (!locked && !loading && !hud.panelOpen) lock(); });
   window.addEventListener('blur', clearInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { clearInput(); store.flush(); } });
   const TAB_KEYS: Record<string, Tab> = { KeyM: 'maps', KeyB: 'shop', Tab: 'shop', KeyF: 'log', KeyO: 'settings' };
   window.addEventListener('keydown', e => {
     if (['Tab', 'Space', 'AltLeft', 'AltRight'].includes(e.code)) e.preventDefault();
     if (e.repeat || title || loading) return;
-    if (e.code in TAB_KEYS && !shown) { const t = TAB_KEYS[e.code]; if (menus.tab === t) resume(); else openMenu(t); return; }
+    if (hud.panelOpen) { const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code); if (n) hud.pickPanel(Number(n[1]) - 1); return; }
+    if (e.code in TAB_KEYS && !shown && !trip.mash) { const t = TAB_KEYS[e.code]; if (menus.tab === t) resume(); else openMenu(t); return; }
     if (menus.open) { if (e.code === 'Escape') resume(); return; }
     if (shown) { if (e.code === 'KeyG' || e.code === 'Enter') finishCatch(true); else if (e.code === 'KeyT') finishCatch(false); return; }
     pressed.add(e.code);
@@ -269,7 +321,7 @@ async function bootstrap() {
     origin: angler.root.position, yaw: angler.yaw, lure: physics.lurePos, fish: fishSys, bed: world.sampleTerrainHeight, salinityPPT: eco.salinityPPT,
     lureWet: physics.phase === 'LureInWater' || physics.phase === 'BiteWindow' || physics.phase === 'FishHooked'
   });
-  let last = performance.now(), elapsed = 0, hudT = 0, sonarT = 0, frames = 0, fpsT = 0, fps = 60, dayT = 0, wasBite = false;
+  let clockT = 1, last = performance.now(), elapsed = 0, hudT = 0, sonarT = 0, frames = 0, fpsT = 0, fps = 60, wasBite = false;
   const prev = new THREE.Vector3();
 
   // Máy yếu hoặc nóng máy: hạ độ nét từng nấc để giữ nhịp, ưu tiên mượt hơn nét.
@@ -289,9 +341,14 @@ async function bootstrap() {
     physics.currentXZ.copy(cur);
     if (!title) {
       prev.copy(angler.root.position);
+      trip.tick(dt, keys, pressed);
+      if (!trip.canFish) { mouse.lmbDown = false; pressed.delete('KeyX'); }
       angler.tick(dt, keys, pressed, look, mouse, fishSys.hasHero ? fishSys.heroWeightKg : 0, eco.sunElevationDeg);
       audio.updateSteps(dt, Math.hypot(angler.root.position.x - prev.x, angler.root.position.z - prev.z) / dt, angler.isCrouching);
-      if (!shown) guards.tick(dt, angler.root.position, angler.isCrouching, angler.rodStashed, !angler.rodStashed && physics.phase !== 'Idle', angler.noiseRadiusM, eco.lightIntensity01, world.atmosphere.night01);
+      if (!shown && !angler.frozen) guards.tick(dt, trip.senseOf(), eco.lightIntensity01, world.atmosphere.night01, heatNow(), eco.windWorld.length());
+      const pan = (p: THREE.Vector3) => { const dx = p.x - camera.position.x, dz = p.z - camera.position.z, d = Math.hypot(dx, dz) || 1; return (-Math.cos(angler.yaw) * dx + Math.sin(angler.yaw) * dz) / d; }, me = angler.root.position, dr = guards.drone, bo = guards.boat;
+      audio.updatePursuit(dt, dr.flying ? { d: dr.pos.distanceTo(me), pan: pan(dr.pos) } : null, bo.active ? { d: bo.pos.distanceTo(me), pan: pan(bo.pos), v: bo.speed } : null, guards.hunting || !!guards.inspect, guards.nearestGuardDistM);
+      if ((clockT -= dt) <= 0) { clockT = 1; watchClock(); }
     } else {
       // Màn hình mở đầu: máy quay lượn chậm quanh nhân vật
       const p = angler.root.position, a = 0.55 + Math.sin(elapsed * 0.12) * 0.22;
@@ -329,15 +386,39 @@ async function bootstrap() {
       if (load > 0.85) angler.shake(dt * 2.4);
     }
   }
-  let tick = 0, fresh = true;
+  let tick = 0, fresh = true, wetView = true;
+  /** Quay lưng vào bờ mà chạy thì không thấy nước, khỏi tốn công vẽ ảnh phản chiếu. */
+  function seesWater() {
+    const p = camera.position, e = camera.matrixWorld.elements, yaw = Math.atan2(-e[8], -e[10]), half = Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) + 0.08;
+    for (let a = -3; a <= 3; a++) { const s = Math.sin(yaw + (a / 3) * half), c = Math.cos(yaw + (a / 3) * half); for (const d of [0.5, 4, 9, 16, 26, 42, 70, 110, 170]) if (world.sampleTerrainHeight(p.x + s * d, p.z + c * d) < 0.02) return true; }
+    return false;
+  }
   function draw() {
     renderer.info.reset();
     // Hai phần nặng thay phiên nhau: khung này vẽ bóng đổ, khung sau vẽ bóng nước.
     const even = (tick++ & 1) === 0;
-    if (!even || fresh || !world.water.reflections) world.water.renderReflection(renderer, scene, camera);
+    const was = wetView; wetView = angler.underwaterToggle || seesWater();
+    if ((wetView && (!even || !was)) || fresh || !world.water.reflections) world.water.renderReflection(renderer, scene, camera);
     renderer.shadowMap.needsUpdate = even || fresh;
     fresh = false;
     renderer.render(scene, camera);
+  }
+
+  // Mũi chỉ: có cá trong giỏ hoặc đang bị đuổi thì chỉ lối thoát gần nhất, đang bị đuổi thì chỉ thêm hai chỗ nấp.
+  const _p = new THREE.Vector3();
+  function updateMarks() {
+    const me = angler.root.position, L = world.layout, hot = guards.alarmed, d = (q: { x: number; z: number }) => Math.hypot(q.x - me.x, q.z - me.z), list: { x: number; y: number; z: number; text: string; cls: string }[] = [];
+    if (!shown && !angler.hidden && prog.state.penalty !== 'labour') {
+      if (hot || prog.state.basket.length) { const e = L.exits.map((q, i) => ({ q, bad: trip.knowsWatched && i === guards.watchedExit })).sort((a, b) => d(a.q) + (a.bad ? 200 : 0) - d(b.q) - (b.bad ? 200 : 0))[0]; if (e) list.push({ x: e.q.x, y: e.q.y + 2.2, z: e.q.z, text: `${e.q.name} ${d(e.q).toFixed(0)} m`, cls: e.bad ? 'bad' : 'exit' }); }
+      if (hot) for (const q of L.hides.filter(q => d(q) < 60 && d(q) > 1.5).sort((a, b) => d(a) - d(b)).slice(0, 2)) list.push({ x: q.x, y: q.y + 1.9, z: q.z, text: `${HIDE_VI[q.kind]} ${d(q).toFixed(0)} m`, cls: 'hide' });
+    } else if (prog.state.penalty === 'labour') { const t = trip.trash.slice().sort((a, b) => d(a) - d(b))[0]; if (t) list.push({ x: t.x, y: t.m.position.y + 1.1, z: t.z, text: `rác ${d(t).toFixed(0)} m`, cls: 'exit' }); }
+    const w = window.innerWidth, h = window.innerHeight;
+    for (let i = 0; i < 3; i++) {
+      const q = list[i]; if (!q) { hud.mark(i, null); continue; }
+      _p.set(q.x, q.y, q.z).project(camera); const back = _p.z > 1; let x = (back ? -_p.x : _p.x) * 0.5 + 0.5, y = -_p.y * 0.5 + 0.5; if (back) y = 0.86;
+      if (back) x = x < 0.5 ? 0.07 : 0.93;
+      hud.mark(i, { x: Math.max(0.07, Math.min(0.93, x)) * w, y: Math.max(0.16, Math.min(0.86, y)) * h, text: q.text, cls: q.cls });
+    }
   }
 
   function frame(now: number) {
@@ -347,14 +428,15 @@ async function bootstrap() {
     frames++; fpsT += raw;
     if (fpsT >= 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; hud.perf(fps, gpu); tuneResolution(); }
     if (loading) return;
-    const paused = menus.open || document.hidden;
-    hud.visible(!title && !paused);
+    const paused = menus.open || hud.panelOpen || document.hidden;
+    hud.visible(!title && (!paused || hud.panelOpen));
     if (paused) { audio.silence(); return; } // Dừng hẳn: cá, bảo vệ, thời gian đều đứng yên, GPU nghỉ
     step(dt * timeScale(dt));
     draw();
     if (title) return;
-    hud.fast(dt, physics);
-    if ((hudT += dt) >= 0.1) { hudT = 0; hud.slow({ map: current.displayNameVI, eco, p: physics, fish: fishSys, angler, guards, prog }); }
+    hud.fast(dt, physics, trip, guards);
+    updateMarks();
+    if ((hudT += dt) >= 0.1) { hudT = 0; hud.slow({ map: current.displayNameVI, eco, p: physics, fish: fishSys, angler, guards, prog, trip, mapId: current.mapId }); }
     if (hud.sonarVisible && (sonarT += dt) >= 0.1) {
       sonarT = 0;
       sonar.render(sonarCtx, sonarInput());
@@ -362,13 +444,13 @@ async function bootstrap() {
       hud.el('h-sonar-n').textContent = `${sonar.detectedFish} cá`;
       hud.el('h-sonar-lock').textContent = sonar.spotLock ? 'đã khoá chỗ' : 'khoá chỗ';
     }
-    if ((dayT += dt) > 30) { dayT = 0; if (prog.refreshDaily()) hud.toast('Sang ngày mới, có nhiệm vụ mới.', 'good'); }
   }
 
   if (new URLSearchParams(location.search).has('debug')) {
-    Object.assign(window, { __g: { THREE, renderer, scene, camera, physics, eco, world, fishSys, angler, guards, prog, store, sonar, maps, species, loadMap, travel, assets, keys, mouse, pressed, menus, hud, coach, audio, step, draw, finishCatch, fps: () => fps, res: () => res, ready: () => !loading } });
+    Object.assign(window, { __g: { THREE, renderer, scene, camera, physics, eco, world, fishSys, angler, guards, trip, prog, store, sonar, watchClock, settleDawn, rest, penaltyPanel, maps, species, loadMap, travel, assets, keys, mouse, pressed, menus, hud, coach, audio, step, draw, finishCatch, fps: () => fps, res: () => res, ready: () => !loading } });
   }
 
+  eco.timeOfDay = prog.state.clock;
   hud.load(current.displayNameVI, 55);
   await loadMap(current);
   setTimeout(() => compileBoth(world.warmUp()), 300);
@@ -378,7 +460,7 @@ async function bootstrap() {
   const t = document.createElement('div');
   t.id = 'title';
   const paint = () => {
-    t.innerHTML = `<h1>Câu Trộm Cá</h1><p>${current.displayNameVI}. Bảo vệ đang đi tuần, bán được cá trước khi bị bắt thì là của mình.</p>
+    t.innerHTML = `<h1>Câu Trộm Cá</h1><p>${current.displayNameVI}. Câu trộm, bỏ giỏ, chạy ra lối thoát mới bán được. Có người gác, có drone, và có một món nợ phải trả mỗi đêm.</p>
       <div class="who">${CHARACTER_PRESETS.map(c => `<button data-c="${c.id}" class="${c.id === angler.activeCharacterId ? 'act' : ''}">${c.label}</button>`).join('')}</div>
       <button id="btn-start-play">${prog.state.totalCaught ? 'Câu tiếp' : 'Bắt đầu câu'}</button>`;
   };
@@ -386,7 +468,7 @@ async function bootstrap() {
   t.addEventListener('click', async e => {
     const b = (e.target as HTMLElement).closest('button');
     if (b?.dataset.c) { await setCharacter(b.dataset.c); paint(); }
-    else if (b?.id === 'btn-start-play') { title = false; t.remove(); angler.resetPosition(); lock(); }
+    else if (b?.id === 'btn-start-play') { title = false; t.remove(); angler.resetPosition(); lock(); if (prog.state.penalty === 'choose') penaltyPanel(); }
   });
   hud.el('menu-root').after(t);
   hud.cover(false);

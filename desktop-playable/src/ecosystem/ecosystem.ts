@@ -94,6 +94,10 @@ export class TwoTierFishSystem {
   private jumpTimer = 9;
   private riseTimer = 1;
   private mapName = '';
+  /** Đàn cá đi theo quanh người câu: ra khỏi tầm này thì chuyển về chỗ nước gần hơn. */
+  private cx = 0; private cz = 0; private moveT = 0;
+  /** 0..1, khu càng sâu cá càng to. */
+  public richAt: (x: number, z: number) => number = () => 0;
 
   public onCatch?: (rec: CatchRecord) => void;
   public onEvent?: (msg: string, kind?: 'info' | 'warn' | 'alert' | 'good') => void;
@@ -118,7 +122,21 @@ export class TwoTierFishSystem {
     this.physics.onJump = () => this.onSplash?.(this.heroPos, 1.8);
   }
 
+  private rollWeight(sp: SpeciesRecord, rich: number) { return Math.max(0.12, sp.maxIGFAWeightKg * (0.035 + 0.93 * Math.pow(Math.random(), 2.7 - 0.85 * rich))); }
+  /** Đưa con cá ở quá xa về vùng nước quanh người câu, ngoài tầm nhìn xuống nước. */
+  private relocate(f: AmbientFish, bed: BedFn, r0 = 16, r1 = 72): boolean {
+    for (let k = 0; k < 14; k++) {
+      const a = Math.random() * 6.283, r = r0 + Math.random() * (r1 - r0), x = this.cx + Math.sin(a) * r, z = this.cz + Math.cos(a) * r, d = -bed(x, z);
+      if (d < Math.max(0.8, f.lengthM * 0.3 + 0.6)) continue;
+      f.weightKg = this.rollWeight(f.species, this.richAt(x, z)); f.lengthM = lengthCmOf(f.species, f.weightKg) / 100;
+      f.pos.set(x, -Math.min(d - 0.25, f.preferredDepthM), z); f.pressureMemory = f.refusals = f.lingerT = 0;
+      return true;
+    }
+    return false;
+  }
+
   public populateForMap(map: MapManifestRecord, snags: THREE.Vector3[], bed: BedFn) {
+    this.cx = 0; this.cz = -5.5;
     this.mapName = map.displayNameVI;
     this.submergedSnags = snags;
     this.clearHero();
@@ -131,7 +149,7 @@ export class TwoTierFishSystem {
     const perBody = new Map<string, AmbientFish[]>();
     for (let i = 0; i < FISH_COUNT; i++) {
       const sp = this.activeBiomeSpecies[i % this.activeBiomeSpecies.length];
-      const weightKg = Math.max(0.12, sp.maxIGFAWeightKg * (0.035 + 0.93 * Math.pow(Math.random(), 2.7)));
+      const weightKg = this.rollWeight(sp, 0);
       const lengthM = lengthCmOf(sp, weightKg) / 100;
       const need = Math.max(0.5, lengthM * 0.3 + 0.3);
       // Nửa đàn ở tầm ném gần, nửa còn lại rải ra xa.
@@ -170,8 +188,11 @@ export class TwoTierFishSystem {
     this.writeMatrices(0);
   }
 
+  private lastBed: BedFn = () => -5;
   public tick(dt: number, elapsed: number, anglerPos: THREE.Vector3, noiseRadius: number, shadow01: number, bed: BedFn) {
     const cur = this.eco.sampleCurrentXZ(this.physics.lurePos);
+    this.lastBed = bed; this.cx = anglerPos.x; this.cz = anglerPos.z;
+    if ((this.moveT -= dt) <= 0) { this.moveT = 0.12; let n = 0; for (const f of this.ambientFish) if (!f.promoted && n < 6 && Math.hypot(f.pos.x - this.cx, f.pos.z - this.cz) > 96) { this.relocate(f, bed); n++; } }
     const scare = noiseRadius * (0.75 + shadow01 * 0.45);
 
     for (const f of this.ambientFish) {
@@ -196,10 +217,10 @@ export class TwoTierFishSystem {
       const look = 1.2 + f.lengthM * 1.5;
       const ax = f.pos.x + Math.sin(f.heading) * look, az = f.pos.z + Math.cos(f.heading) * look;
       const minD = Math.max(0.45, f.lengthM * 0.25 + 0.25);
-      if (bed(ax, az) > -minD || Math.abs(ax) > 62 || az > 82 || az < -16) {
+      if (bed(ax, az) > -minD || Math.hypot(ax - this.cx, az - this.cz) > 84) {
         const l = bed(f.pos.x + Math.cos(f.heading) * look, f.pos.z - Math.sin(f.heading) * look);
         const r = bed(f.pos.x - Math.cos(f.heading) * look, f.pos.z + Math.sin(f.heading) * look);
-        turn = Math.abs(f.pos.x) > 60 || f.pos.z > 80 ? this.steer(f.heading, Math.atan2(-f.pos.x, 34 - f.pos.z)) * 3 : l < r ? 2.6 : -2.6;
+        turn = Math.hypot(f.pos.x - this.cx, f.pos.z - this.cz) > 82 ? this.steer(f.heading, Math.atan2(this.cx - f.pos.x, this.cz - f.pos.z)) * 3 : l < r ? 2.6 : -2.6;
         speed *= 0.7;
       }
       f.heading += turn * dt;
@@ -466,9 +487,7 @@ export class TwoTierFishSystem {
     this.physics.resetToIdle();
     // Con cá này rời hồ, một con khác cùng loài bơi vào từ xa.
     this.clearHero();
-    f.pos.set((Math.random() - 0.5) * 90, -f.preferredDepthM, 62 + Math.random() * 14);
-    f.weightKg = Math.max(0.12, f.species.maxIGFAWeightKg * (0.035 + 0.93 * Math.pow(Math.random(), 2.7)));
-    f.lengthM = lengthCmOf(f.species, f.weightKg) / 100;
+    this.relocate(f, this.lastBed, 45, 80);
     this.onCatch?.(rec);
     return true;
   }

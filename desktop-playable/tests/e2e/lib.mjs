@@ -1,5 +1,5 @@
 import p from 'puppeteer-core';
-setTimeout(() => { console.log('QUÁ GIỜ'); process.exit(2); }, 75000).unref();
+setTimeout(() => { console.log('QUÁ GIỜ'); process.exit(2); }, +(process.env.HAN ?? 75000)).unref();
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const URL0 = process.env.GAME_URL ?? 'http://localhost:4200/?debug';
 /** Mở game trong Chrome thật (GPU qua D3D11), chờ nạp xong. */

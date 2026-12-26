@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { fishModelOf, hasFishModel, registerFishModel, releaseFishModels } from '../fish/fishMesh';
@@ -49,6 +50,23 @@ export class RealisticAssetManager {
     if (!p) this.props.set(key, (p = this.fetchProp(key)));
     return p;
   }
+  /** Đá quét ảnh có hàng chục nghìn tam giác một hòn. Gần thì dùng bản vừa, xa thì bản nhẹ; chi tiết còn lại đã có trong ảnh bề mặt. */
+  private async lighten(scene: THREE.Object3D) {
+    const heavy: THREE.Mesh[] = [];
+    scene.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && m.geometry.index && m.geometry.index.count > 36000 && !(m as THREE.SkinnedMesh).isSkinnedMesh) heavy.push(m); });
+    if (!heavy.length) return;
+    await MeshoptSimplifier.ready;
+    for (const m of heavy) {
+      const g = m.geometry, src = g.attributes.position, n = src.count, pos = new Float32Array(n * 3), idx = new Uint32Array(g.index!.array);
+      for (let i = 0; i < n; i++) { pos[i * 3] = src.getX(i); pos[i * 3 + 1] = src.getY(i); pos[i * 3 + 2] = src.getZ(i); }
+      const make = (tris: number, err: number) => { const [out] = MeshoptSimplifier.simplify(idx, pos, 3, tris * 3, err), q = new THREE.BufferGeometry(); for (const k of Object.keys(g.attributes)) q.setAttribute(k, g.attributes[k]); q.setIndex(new THREE.BufferAttribute(out, 1)); return q; };
+      const lod = new THREE.LOD(), far = m.clone(); lod.position.copy(m.position); lod.quaternion.copy(m.quaternion); lod.scale.copy(m.scale);
+      far.geometry = make(2200, 0.06); const near = m.clone(); near.geometry = make(11000, 0.02);
+      for (const q of [near, far]) { q.position.set(0, 0, 0); q.quaternion.identity(); q.scale.set(1, 1, 1); }
+      lod.addLevel(near, 0); lod.addLevel(far, 24, 0.08); m.parent!.add(lod); m.removeFromParent();
+    }
+    scene.updateMatrixWorld(true);
+  }
   private async fetchProp(key: string): Promise<Entry | null> {
     const url = PROPS[key];
     if (!url) { console.warn('[Assets] chưa khai báo', key); return null; }
@@ -64,6 +82,7 @@ export class RealisticAssetManager {
         if (mat.alphaTest > 0) mat.side = THREE.DoubleSide;
         if (mat.map) mat.map.anisotropy = this.anisotropy;
       });
+      await this.lighten(gltf.scene);
       const box = new THREE.Box3().setFromObject(gltf.scene), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
       const template = new THREE.Group(), inner = gltf.scene, s = 1 / Math.max(1e-4, size.y);
       inner.scale.multiplyScalar(s);
