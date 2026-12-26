@@ -245,7 +245,7 @@ if (vPart < 0.5) {
 diffuseColor.rgb = base;
 `;
 
-export interface FishVisual { top: THREE.Color; side: THREE.Color; belly: THREE.Color; mark: THREE.Color; pat: THREE.Vector4 }
+export interface FishVisual { tint: THREE.Vector4; top: THREE.Color; side: THREE.Color; belly: THREE.Color; mark: THREE.Color; pat: THREE.Vector4 }
 
 export function fishVisual(sp: SpeciesRecord, morph: RareMorph): FishVisual {
   const k = lookOf(sp);
@@ -254,8 +254,10 @@ export function fishVisual(sp: SpeciesRecord, morph: RareMorph): FishVisual {
     col.offsetHSL((hash01(sp.id, salt) - 0.5) * 0.045, (hash01(sp.id, salt + 1) - 0.5) * 0.1, (hash01(sp.id, salt + 2) - 0.5) * 0.06);
     return col;
   };
-  const v: FishVisual = { top: c(k.top, 1), side: c(k.side, 4), belly: c(k.belly, 7), mark: c(k.mark, 10), pat: new THREE.Vector4(k.pattern, k.freq, k.strength, hash01(sp.id, 20)) };
-  const mix = (hex: number, a: number) => { const t = new THREE.Color(hex); v.top.lerp(t, a); v.side.lerp(t, a); v.belly.lerp(t, a * 0.7); v.mark.lerp(t, a * 0.8); };
+  const v: FishVisual = { top: c(k.top, 1), side: c(k.side, 4), belly: c(k.belly, 7), mark: c(k.mark, 10), pat: new THREE.Vector4(k.pattern, k.freq, k.strength, hash01(sp.id, 20)), tint: new THREE.Vector4(1, 1, 1, 0) };
+  const own = MODEL_OF[sp.scientificName]?.[1];
+  if (own) setTint(v, own[0], own[1]);
+  const mix = (hex: number, a: number) => { const t = new THREE.Color(hex); v.top.lerp(t, a); v.side.lerp(t, a); v.belly.lerp(t, a * 0.7); v.mark.lerp(t, a * 0.8); setTint(v, hex, a); };
   if (morph === 'Albino') mix(0xfff0dc, 0.86);
   else if (morph === 'Melanistic') mix(0x14171b, 0.84);
   else if (morph === 'Xanthic') mix(0xffc21e, 0.74);
@@ -282,25 +284,62 @@ function makeMaterial(key: BodyKey): THREE.MeshStandardMaterial {
 const matCache = new Map<BodyKey, THREE.MeshStandardMaterial>();
 const materialOf = (k: BodyKey) => { let m = matCache.get(k); if (!m) matCache.set(k, (m = makeMaterial(k))); return m; };
 
+const setTint = (v: FishVisual, hex: number, a: number) => { const c = new THREE.Color(hex); v.tint.set(c.r, c.g, c.b, a); };
+
+// ───── Cá dùng model thật ─────
+/** Loài → [model, sắc riêng nếu mượn model của loài gần nhất]. Loài không có ở đây dùng thân dựng bằng code. */
+const MODEL_OF: Record<string, [string, [number, number]?]> = {
+  'Channa striata': ['snakehead'], 'Channa lucius': ['snakehead', [0x8a6a40, 0.28]],
+  'Lates calcarifer': ['barramundi'], 'Lates niloticus': ['barramundi', [0x8d8f7a, 0.35]],
+  'Istiophorus platypterus': ['sailfish'], 'Coryphaena hippurus': ['mahi'],
+  'Makaira nigricans': ['marlin'], 'Kajikia audax': ['marlin', [0x3f78b8, 0.22]], 'Kajikia albida': ['marlin', [0xc8d6dc, 0.25]],
+  'Esox lucius': ['pike'], 'Esox masquinongy': ['pike', [0xa3a48c, 0.4]]
+};
+export const fishModelOf = (sp: SpeciesRecord): string | null => MODEL_OF[sp.scientificName]?.[0] ?? null;
+const models = new Map<string, { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial }>();
+export const hasFishModel = (name: string) => models.has(name);
+export function registerFishModel(name: string, body: BodyKey, geo: THREE.BufferGeometry, src: THREE.MeshStandardMaterial) {
+  const s = BODIES[body].swim, uSwim = { value: new THREE.Vector4(s.amp, s.body, s.waves, 0) };
+  const mat = new THREE.MeshStandardMaterial({ map: src.map, normalMap: src.normalMap, roughness: 0.42, metalness: 0.05, side: THREE.DoubleSide, envMapIntensity: 0.9 });
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uSwim = uSwim;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 iTint; attribute vec2 iSwim; uniform vec4 uSwim; varying vec4 vTint;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vTint = iTint; float along = 0.5 - position.z;
+        transformed.x += sin(iSwim.x - along * uSwim.z * 6.2831) * mix(smoothstep(0.35, 1.0, along), 0.25 + 0.75 * along, uSwim.y) * uSwim.x * iSwim.y;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vTint;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\n{ float l = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb = mix(diffuseColor.rgb, vTint.rgb * (0.35 + 1.1 * l), vTint.a); }');
+  };
+  mat.customProgramCacheKey = () => 'fishModel';
+  models.set(name, { geo, mat });
+}
+/** Trả bộ nhớ GPU khi đổi bản đồ; dữ liệu gốc còn trong RAM nên lần sau tự nạp lại. */
+export function releaseFishModels() { for (const m of models.values()) { m.mat.map?.dispose(); m.mat.normalMap?.dispose(); } }
+/** Khoá gộp lô: tên model nếu đã nạp, không thì dáng thân dựng sẵn. */
+export const fishKeyOf = (sp: SpeciesRecord): string => { const m = fishModelOf(sp); return m && models.has(m) ? m : bodyOf(sp); };
+
 /** Một lô cá cùng dáng, vẽ bằng một draw call. */
 export class FishBatch {
   readonly mesh: THREE.InstancedMesh;
   private swim: THREE.InstancedBufferAttribute;
 
-  constructor(readonly key: BodyKey, visuals: FishVisual[]) {
+  constructor(readonly key: string, visuals: FishVisual[]) {
     const n = visuals.length;
     const g = new THREE.BufferGeometry();
-    const src = fishGeometry(key);
+    const model = models.get(key), src = model?.geo ?? fishGeometry(key as BodyKey);
     for (const name of Object.keys(src.attributes)) g.setAttribute(name, src.attributes[name]);
     g.setIndex(src.index);
-    const col = (pick: (v: FishVisual) => THREE.Color) => new THREE.InstancedBufferAttribute(new Float32Array(visuals.flatMap(v => pick(v).toArray())), 3);
-    g.setAttribute('iTop', col(v => v.top)); g.setAttribute('iSide', col(v => v.side));
-    g.setAttribute('iBelly', col(v => v.belly)); g.setAttribute('iMark', col(v => v.mark));
-    g.setAttribute('iPat', new THREE.InstancedBufferAttribute(new Float32Array(visuals.flatMap(v => v.pat.toArray())), 4));
+    if (model) g.setAttribute('iTint', new THREE.InstancedBufferAttribute(new Float32Array(visuals.flatMap(v => v.tint.toArray())), 4));
+    else {
+      const col = (pick: (v: FishVisual) => THREE.Color) => new THREE.InstancedBufferAttribute(new Float32Array(visuals.flatMap(v => pick(v).toArray())), 3);
+      g.setAttribute('iTop', col(v => v.top)); g.setAttribute('iSide', col(v => v.side));
+      g.setAttribute('iBelly', col(v => v.belly)); g.setAttribute('iMark', col(v => v.mark));
+      g.setAttribute('iPat', new THREE.InstancedBufferAttribute(new Float32Array(visuals.flatMap(v => v.pat.toArray())), 4));
+    }
     this.swim = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
     this.swim.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('iSwim', this.swim);
-    this.mesh = new THREE.InstancedMesh(g, materialOf(key), n);
+    this.mesh = new THREE.InstancedMesh(g, model?.mat ?? materialOf(key as BodyKey), n);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
   }
@@ -308,7 +347,7 @@ export class FishBatch {
   commit() { this.mesh.instanceMatrix.needsUpdate = true; this.swim.needsUpdate = true; }
   dispose() {
     // geometry gốc dùng chung nên chỉ giải phóng phần riêng của lô này
-    for (const k of ['iTop', 'iSide', 'iBelly', 'iMark', 'iPat', 'iSwim']) this.mesh.geometry.deleteAttribute(k);
+    for (const k of ['iTop', 'iSide', 'iBelly', 'iMark', 'iPat', 'iTint', 'iSwim']) this.mesh.geometry.deleteAttribute(k);
     this.mesh.geometry.dispose();
     this.mesh.dispose();
   }
@@ -316,7 +355,7 @@ export class FishBatch {
 
 /** Một con cá đơn lẻ (màn khoe cá, sổ cá). */
 export function singleFish(sp: SpeciesRecord, morph: RareMorph, lengthM: number): FishBatch {
-  const b = new FishBatch(bodyOf(sp), [fishVisual(sp, morph)]);
+  const b = new FishBatch(fishKeyOf(sp), [fishVisual(sp, morph)]);
   b.set(0, new THREE.Matrix4().makeScale(lengthM, lengthM, lengthM), 0, 0.4);
   b.commit();
   return b;

@@ -1,7 +1,7 @@
 // Chụp mỗi vùng một tấm và đo FPS. Dùng: node tests/e2e/shots.mjs <thư mục ra> [vùng,vùng]
 import { open, sleep } from './lib.mjs';
 const out = process.argv[2], only = process.argv[3]?.split(',');
-const { b, g } = await open();
+const { b, g } = await open({ uncapped: true });
 const list = await g.evaluate(() => { const s = {}; for (const m of __g.maps) s[m.biomeId] ??= m.mapId; return s; });
 for (const [biome, id] of Object.entries(list)) {
   if (only && !only.includes(biome)) continue;

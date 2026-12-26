@@ -7,7 +7,7 @@ const root = path.resolve(import.meta.dirname, '../..'), dir = fs.mkdtempSync(pa
 setTimeout(() => { console.log('QUÁ GIỜ'); process.exit(2); }, 85000).unref();
 const seen = [];
 for (let i = 1; i <= 3; i++) {
-  const port = 9330 + i, c = spawn(exe ?? electron, [...(exe ? [] : [root]), `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--game-debug'], { stdio: 'ignore' });
+  const port = 9330 + i, c = spawn(exe ?? electron, [...(exe ? [] : [root]), `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--game-debug', '--game-offscreen'], { stdio: 'ignore' });
   let b; for (let k = 0; k < 60 && !b; k++) { await new Promise(r => setTimeout(r, 300)); b = await p.connect({ browserURL: `http://127.0.0.1:${port}`, defaultViewport: null }).catch(() => null); }
   const g = (await b.pages())[0], err = []; g.on('pageerror', e => err.push(e.message));
   await g.waitForFunction('window.__g && __g.ready()', { timeout: 40000 });

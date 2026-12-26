@@ -6,7 +6,7 @@ Bản chính là `desktop-playable` (Three.js + Electron). Bản Unity trong `As
 
 ## Chơi
 
-Mở `release-win-x64\v6.0.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+Mở `release-win-x64\v6.1.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
 
 ## Phím
 
@@ -34,10 +34,13 @@ Chạy trong `desktop-playable`:
 | Lệnh | Tác dụng |
 |---|---|
 | `npm install` | Cài thư viện |
-| `npm run assets` | Tải lại model và texture CC0 (Poly Haven) không nằm trong git |
+| `npm run assets` | Tải model và texture CC0 (Poly Haven) không nằm trong git, rồi nén mọi ảnh sang KTX2 vào `public/assets/gpu`. Phải chạy một lần sau khi clone |
 | `npm run dev` | Chạy ở http://localhost:4200, thêm `?debug` để mở `window.__g` |
 | `npm test` | Test vật lý, cá, tiến trình |
 | `npm run test:e2e` | Chơi thử tự động trong Chrome thật, cần khoảng 9 phút |
+| `node tests/e2e/atlas.mjs <ra.jpg> 1 12` | Chụp nhiều bản đồ ghép thành một tấm để soi hình |
 | `npm run pack:win` | Đóng gói exe vào `release-win-x64/v<phiên bản>` |
+
+Nét riêng của từng bản đồ (địa hình, màu nước, công trình) nằm trong `src/world/mapTraits.ts`, mỗi bản đồ một dòng. Model Sketchfab đã xử lý nằm sẵn trong git; muốn làm lại thì đặt biến môi trường `SKETCHFAB_TOKEN` và chạy `tools/assets/fetch-sketchfab.mjs`.
 
 Nguồn và giấy phép của mọi asset: [ASSET_LICENSES.csv](ASSET_LICENSES.csv).

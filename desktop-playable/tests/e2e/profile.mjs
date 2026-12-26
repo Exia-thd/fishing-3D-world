@@ -1,6 +1,6 @@
 // Mổ xẻ thời gian vẽ của một vùng: node tests/e2e/profile.mjs <vùng>
 import { open } from './lib.mjs';
-const { b, g } = await open();
+const { b, g } = await open({ uncapped: true });
 g.on('response', r => { if (r.status() >= 400) console.log('404', r.url()); });
 for (const biome of process.argv[2].split(',')) {
 console.log('==', biome);

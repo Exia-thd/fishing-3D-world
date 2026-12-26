@@ -40,7 +40,7 @@ async function bootstrap() {
   const camera = new THREE.PerspectiveCamera(cfg.fov, window.innerWidth / window.innerHeight, 0.12, 1600);
   camera.layers.enable(NO_REFLECT_LAYER);
 
-  const assets = new RealisticAssetManager(renderer.capabilities.getMaxAnisotropy());
+  const assets = new RealisticAssetManager(renderer);
   const audio = new FishingAudioSynth(), physics = new FishingPhysicsEngine(), eco = new EcoWeatherEngine(), sonar = new LiveScopeSonar();
   const world = new WorldSceneBuilder(scene, assets, renderer);
   await assets.ensureProps(['fishing_lure']);
@@ -127,12 +127,19 @@ async function bootstrap() {
   // ───── Bản đồ ─────
   let current: MapManifestRecord = maps.find(m => m.mapId === prog.state.lastMapId) ?? maps[0];
   let loading = true;
+  const compileBoth = (what: THREE.Object3D) => {
+    renderer.compile(what, camera, scene);
+    renderer.setRenderTarget(world.water.reflectionTarget);
+    renderer.compile(what, camera, scene);
+    renderer.setRenderTarget(null);
+  };
   const loadMap = async (map: MapManifestRecord) => {
     loading = true;
     angler.releaseInput();
     physics.resetToIdle();
     guards.group.visible = false;
-    if (!(await world.buildForMap(map))) return;
+    const [ok] = await Promise.all([world.buildForMap(map), assets.ensureFish(species.filter(s => s.biomes.includes(map.biomeId)))]);
+    if (!ok) return;
     current = map;
     eco.configureForMap(map);
     physics.world = { bedHeight: world.sampleTerrainHeight, snags: world.submergedSnags };
@@ -145,7 +152,10 @@ async function bootstrap() {
     step(1 / 60);
     // Biên dịch shader khi màn che còn đang hiện để vào game không khựng.
     camera.updateMatrixWorld();
-    await renderer.compileAsync(scene, camera);
+    // Ảnh soi bóng dùng bộ shader khác với màn hình, nên phải biên dịch cả hai, chạy song song.
+    compileBoth(scene);
+    const programs = (renderer.info.programs ?? []) as unknown as { isReady(): boolean }[], t0 = performance.now();
+    while (performance.now() - t0 < 15000 && !programs.every(p => p.isReady())) await new Promise(r => setTimeout(r, 12));
     draw();
     loading = false;
   };
@@ -320,6 +330,7 @@ async function bootstrap() {
 
   hud.load(current.displayNameVI, 55);
   await loadMap(current);
+  setTimeout(() => compileBoth(world.warmUp()), 300);
   hud.load('Xong', 100);
 
   const t = document.createElement('div');

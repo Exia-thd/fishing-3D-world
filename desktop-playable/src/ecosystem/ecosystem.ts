@@ -3,7 +3,7 @@ import { NO_REFLECT_LAYER } from '../world/water';
 import { MapManifestRecord, SpeciesRecord } from '../data/dataLoader';
 import { computeLineVisibility, FishingPhysicsEngine } from '../physics/fishingPhysics';
 import { BODIES, BodyKey, bodyOf } from '../fish/fishBodies';
-import { FishBatch, fishVisual, RareMorph } from '../fish/fishMesh';
+import { FishBatch, fishKeyOf, fishVisual, RareMorph } from '../fish/fishMesh';
 import { fishPullKg } from '../physics/fightSim';
 import { EcoWeatherEngine } from './weather';
 
@@ -27,6 +27,7 @@ export interface AmbientFish {
   heading: number;
   pitch: number;
   body: BodyKey;
+  batch: string;
   slot: number;
 }
 
@@ -68,7 +69,7 @@ export class TwoTierFishSystem {
   public get heroLandable() { return this.heroState === 'HookedFight' && !!this.physics.fight?.landable; }
 
   public group = new THREE.Group();
-  private batches = new Map<BodyKey, FishBatch>();
+  private batches = new Map<string, FishBatch>();
   private hero: AmbientFish | null = null;
   private timer = 0;
   private nibblesLeft = 0;
@@ -109,7 +110,7 @@ export class TwoTierFishSystem {
     const matched = this.allSpecies.filter(s => s.biomes.includes(map.biomeId));
     this.activeBiomeSpecies = matched.length > 0 ? matched : this.allSpecies.slice(0, 16);
 
-    const perBody = new Map<BodyKey, AmbientFish[]>();
+    const perBody = new Map<string, AmbientFish[]>();
     for (let i = 0; i < FISH_COUNT; i++) {
       const sp = this.activeBiomeSpecies[i % this.activeBiomeSpecies.length];
       const weightKg = Math.max(0.12, sp.maxIGFAWeightKg * (0.035 + 0.93 * Math.pow(Math.random(), 2.7)));
@@ -134,13 +135,13 @@ export class TwoTierFishSystem {
         id: i, species: sp, pos: new THREE.Vector3(x, -depth, z),
         vel: new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading)),
         weightKg, lengthM, morph: this.rollMorph(sp), phase: Math.random() * 6.28, preferredDepthM: depth,
-        promoted: false, pressureMemory: 0, jumpT: 0, heading, pitch: 0, body, slot: 0
+        promoted: false, pressureMemory: 0, jumpT: 0, heading, pitch: 0, body, batch: fishKeyOf(sp), slot: 0
       };
       this.ambientFish.push(f);
-      const list = perBody.get(body) ?? [];
+      const list = perBody.get(f.batch) ?? [];
       f.slot = list.length;
       list.push(f);
-      perBody.set(body, list);
+      perBody.set(f.batch, list);
     }
     for (const [key, list] of perBody) {
       const b = new FishBatch(key, list.map(f => fishVisual(f.species, f.morph)));
@@ -389,7 +390,7 @@ export class TwoTierFishSystem {
 
   private writeMatrices(elapsed: number) {
     for (const f of this.ambientFish) {
-      const b = this.batches.get(f.body)!;
+      const b = this.batches.get(f.batch)!;
       const fast = Math.hypot(f.vel.x, f.vel.z) / Math.max(0.2, f.lengthM);
       const hooked = f.promoted && this.heroState === 'HookedFight';
       const amp = hooked ? 0.7 + 1.1 * this.heroStamina01 : Math.min(1.3, 0.55 + fast * 0.35);

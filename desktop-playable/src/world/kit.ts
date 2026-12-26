@@ -4,11 +4,13 @@ import { limb } from './plants';
 
 export type MatKey = 'planks' | 'bark' | 'thatch' | 'iron' | 'concrete' | 'rock' | 'karst' | 'plain' | 'metal' | 'glass' | 'glow' | 'net';
 export type MatSet = Record<MatKey, THREE.Material>;
-type V3 = [number, number, number];
+export type V3 = [number, number, number];
 
 const _c = new THREE.Color();
 
 /** Bộ dựng công trình: mỗi hình được đặt bằng ma trận hiện hành rồi gộp theo vật liệu, nên cả ngôi nhà chỉ tốn vài lệnh vẽ. */
+/** Ảnh vách đá ngả nâu đậm: nhân bù để màu chỉ định ra đúng màu nhìn thấy. */
+export const ROCK_GAIN = new THREE.Color(1 / 0.24, 1 / 0.13, 1 / 0.062);
 export class Kit {
   private bins = new Map<MatKey, THREE.BufferGeometry[]>();
   private m = new THREE.Matrix4();
@@ -26,6 +28,7 @@ export class Kit {
     const n = g.attributes.position.count;
     if (!g.attributes.color) {
       _c.setHex(color);
+      if (mat === 'rock' && color !== 0xffffff) _c.multiply(ROCK_GAIN);
       if (jitter) _c.multiplyScalar(1 - jitter / 2 + Math.random() * jitter);
       const c = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) c.set([_c.r, _c.g, _c.b], i * 3);
@@ -146,6 +149,19 @@ export function thuyenBuom(k: Kit) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals();
     k.add(g, 'net', 0xb4562c);
   }
+}
+
+/** Thuyền buồm kiểu Tây: vỏ trắng, hai cánh buồm tam giác. */
+export function duThuyen(k: Kit) {
+  k.hull('plain', [[-5, 1.4, 1.2, 1.0, -0.3], [-2, 1.7, 1.15, 1.1, -0.6], [1.5, 1.5, 1.25, 0.8, -0.6], [5.4, 0.08, 1.6, 0.03, 0.4]], 0xf2f2ec, 0x2f4f6f, 0.1);
+  k.box('planks', 2.5, 0.08, 6.6, [0, 1.12, -1.2], 0xc8a878); k.box('plain', 1.7, 0.7, 3, [0, 1.5, 0.2], 0xf6f6f2); k.box('glass', 1.74, 0.26, 2.2, [0, 1.6, 0.2], 0x24323a);
+  k.bar('metal', [0, 1, 0.9], [0, 12.4, 0.9], 0.07, 0xe0e0dc); k.bar('metal', [0, 2.5, 0.9], [0, 2.4, -4.6], 0.06, 0xe0e0dc);
+  const sail = (a: V3, b: V3, c: V3, bulge: number) => {
+    const N = 8, pos: number[] = [], uv: number[] = [], P = (u: number, v: number): V3 => { const w = 1 - u - v; return [a[0] * w + b[0] * u + c[0] * v + bulge * 27 * u * v * w * 0.5 + bulge * 0.3 * Math.sin(Math.PI * u), a[1] * w + b[1] * u + c[1] * v, a[2] * w + b[2] * u + c[2] * v]; };
+    for (let i = 0; i < N; i++) for (let j = 0; j < N - i; j++) { const t = [[i, j], [i + 1, j], [i, j + 1]]; if (j < N - i - 1) t.push([i + 1, j], [i + 1, j + 1], [i, j + 1]); for (const [p, q] of t) { pos.push(...P(p / N, q / N)); uv.push(p / N, q / N); } }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); k.add(g, 'net', 0xf6f4ec);
+  };
+  sail([0, 2.7, 0.8], [0, 12, 0.8], [0, 2.6, -4.4], 0.5); sail([0, 1.8, 5], [0, 10.6, 1.1], [0, 2.2, 1.3], 0.45);
 }
 
 /** Cầu ván: từng tấm lệch nhẹ, cọc hai bên. */

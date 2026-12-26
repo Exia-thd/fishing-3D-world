@@ -1,3 +1,4 @@
+import { TRAITS } from '../world/mapTraits';
 import { BIOME_PROFILES, MapManifestRecord, SpeciesRecord } from '../data/dataLoader';
 import type { FishingPhysicsEngine } from '../physics/fishingPhysics';
 import type { SaveData, SaveStore } from '../save/saveStore';
@@ -60,7 +61,7 @@ export class Menus {
       <label class="check"><input type="checkbox" data-set="freeRoam" ${prog.state.settings.freeRoam ? 'checked' : ''}> Đi tự do, bỏ qua yêu cầu cấp</label>
       <div class="grid">${list.map(m => {
         const ok = prog.canVisit(m, maps), here = m.mapId === cur, seen = prog.state.visitedMaps.includes(m.mapId);
-        return `<button class="mapcard ${here ? 'here' : ''}" data-a="go" data-v="${m.mapId}" ${ok && !here ? '' : 'disabled'} style="--tint:${/^#[0-9a-f]{6}$/i.test(m.waterTintHex) ? m.waterTintHex : '#456'}"><b>${esc(m.displayNameVI)}</b><small>${esc(m.country)} · ${m.baseWaterTempC.toFixed(0)}°C · ${m.salinityPPT > 15 ? 'nước mặn' : m.salinityPPT > 2 ? 'nước lợ' : 'nước ngọt'}</small><em>${here ? 'Đang ở đây' : !ok ? `Cần cấp ${requiredLevel(m, maps)}` : seen ? 'Đã đến' : 'Mở'}</em></button>`;
+        return `<button class="mapcard ${here ? 'here' : ''}" data-a="go" data-v="${m.mapId}" ${ok && !here ? '' : 'disabled'} style="--tint:${/^#[0-9a-f]{6}$/i.test(m.waterTintHex) ? m.waterTintHex : '#456'}"><b>${esc(m.displayNameVI)}</b><small>${esc(m.country)} · ${m.baseWaterTempC.toFixed(0)}°C · ${m.salinityPPT > 15 ? 'nước mặn' : m.salinityPPT > 2 ? 'nước lợ' : 'nước ngọt'}</small><i>${esc(TRAITS[m.mapId]?.note ?? '')}</i><em>${here ? 'Đang ở đây' : !ok ? `Cần cấp ${requiredLevel(m, maps)}` : seen ? 'Đã đến' : 'Mở'}</em></button>`;
       }).join('')}</div>`;
   }
 
@@ -95,7 +96,7 @@ export class Menus {
       <div><h3>Hình và tiếng</h3><label class="range">Góc nhìn <output>${s.fov}°</output><input type="range" min="50" max="95" value="${s.fov}" data-set="fov"></label>
       <label class="range">Âm lượng <output>${Math.round(s.volume * 100)}%</output><input type="range" min="0" max="100" value="${Math.round(s.volume * 100)}" data-set="volume"></label>
       ${chk('reflections', 'Mặt nước phản chiếu cảnh vật (tắt đi nếu máy yếu)')}${chk('autoRes', 'Tự giảm độ nét khi khung hình tụt dưới 50')}
-      <h3>Cách chơi</h3>${chk('holdToReel', 'Giữ chuột trái để thu dây (bỏ chọn: bấm để bật tắt)')}${chk('freeRoam', 'Đi tự do mọi bản đồ')}<h3>Ghi công</h3><p class="note">Nhân vật: Microsoft Rocketbox (MIT). Hoạt ảnh: Quaternius (CC0). Đá, gỗ, vật liệu nền: Poly Haven (CC0). Fishing Supplies Set của FrodoUndead, Blue Fishing Lure của davidg.dev, Coral của rkuhlf, đều trên Sketchfab (CC BY 4.0).</p></div></section>`;
+      <h3>Cách chơi</h3>${chk('holdToReel', 'Giữ chuột trái để thu dây (bỏ chọn: bấm để bật tắt)')}${chk('freeRoam', 'Đi tự do mọi bản đồ')}<h3>Ghi công</h3><p class="note">Nhân vật: Microsoft Rocketbox (MIT). Hoạt ảnh: Quaternius (CC0). Đá, gỗ, vật liệu nền: Poly Haven (CC0). Trên Sketchfab, giấy phép CC BY 4.0, đã giảm lưới và nén ảnh: Fishing Supplies Set (FrodoUndead), Blue Fishing Lure (davidg.dev), Coral (rkuhlf), Barramundi fish (Beeapo), Sailfish (Mateus Schwaab), Blue Marlin (An Evil Sonic), Northern Pike (Nullified), mahi mahi (fishdohnfish1019name), Spinning Reel (SiBeRiEIIIkA), Fishing Tackle Box (Sebastian Webster), Viet Boat (jojo_kyduyen), Old Boat (donnichols), Stilt house in DenHung (Wang Sh D), Stylized Lotus Flower (Kigha). Cá lóc: ffish.asia / floraZia.com (CC0).</p></div></section>`;
   }
 
   private input(t: HTMLInputElement) {

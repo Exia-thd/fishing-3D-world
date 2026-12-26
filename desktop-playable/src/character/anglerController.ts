@@ -163,21 +163,15 @@ export class NarakaAnglerController {
       return m;
     };
     this.rodHandle.add(cyl(0.014, 0.013, 0.2, cork, -0.16), cyl(0.011, 0.011, 0.12, carbon, 0), cyl(0.0125, 0.009, 0.16, cork, 0.15), cyl(0.017, 0.017, 0.02, carbon, -0.27));
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.05, 0.05), carbon);
-    foot.position.set(0, -0.035, 0.02);
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.028, 14, 10), carbon);
-    body.scale.set(0.8, 1, 1.2);
-    body.position.set(0, -0.072, 0.02);
-    const spool = cyl(0.025, 0.027, 0.045, metal, 0.062);
-    spool.position.y = -0.072;
-    this.reelCrank.position.set(0.026, -0.072, 0.02);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.055, 0.01), metal);
-    arm.position.set(0.012, 0.022, 0);
-    const knob = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.018, 4, 8), carbon);
-    knob.rotation.z = Math.PI / 2;
-    knob.position.set(0.032, 0.046, 0);
-    this.reelCrank.add(arm, knob);
-    this.rodHandle.add(foot, body, spool, this.reelCrank);
+    // Máy câu đứng: chân bắt dưới cán, tay quay xoay quanh trục riêng.
+    this.reelCrank.position.set(0, -0.095, 0.011);
+    this.rodHandle.add(this.reelCrank);
+    void this.assets.loadReel().then(parts => parts?.forEach(p => {
+      const m = new THREE.Mesh(p.geo, p.mat);
+      m.castShadow = true;
+      if (/crank/.test(p.name)) this.reelCrank.add(m);
+      else { m.position.set(0, -0.012, 0.02); this.rodHandle.add(m); }
+    }));
     this.rodButtAnchor.add(this.rodHandle);
 
     const seg = new THREE.CylinderGeometry(1, 1, 1, 7, 1, true);
@@ -465,7 +459,7 @@ export class NarakaAnglerController {
       const side = new THREE.Vector3(1, 0, 0).applyQuaternion(this.root.quaternion);
       const down = new THREE.Vector3(0, -1, 0);
       h.gripRod('R', base.clone().addScaledVector(axis, 0.0), axis, down.clone().addScaledVector(side, -0.7), this.armWeight);
-      const crank = reeling ? this.reelCrank.localToWorld(new THREE.Vector3(0.032, 0.046, 0)) : base.clone().addScaledVector(axis, phase === 'ChargingCast' ? -0.2 : 0.16);
+      const crank = reeling ? this.reelCrank.localToWorld(new THREE.Vector3(0.082, 0, 0.047)) : base.clone().addScaledVector(axis, phase === 'ChargingCast' ? -0.2 : 0.16);
       h.gripRod('L', crank, axis, down.clone().addScaledVector(side, 0.8), this.armWeight, reeling ? 0.8 : 1);
     }
 

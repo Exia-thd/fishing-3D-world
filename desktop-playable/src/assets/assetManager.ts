@@ -1,18 +1,24 @@
 import * as THREE from 'three';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { fishModelOf, hasFishModel, registerFishModel, releaseFishModels } from '../fish/fishMesh';
+import { bodyOf } from '../fish/fishBodies';
+import type { SpeciesRecord } from '../data/dataLoader';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 /** Chỉ còn tài nguyên có giấy phép rõ ràng; mỗi mục khớp một dòng trong ASSET_LICENSES.csv. */
-const PH = (n: string) => `assets/ph/${n}.glb`;
+const ROOT = './assets/gpu/'; // bản nén KTX2 do tools/assets/compress-textures.mjs tạo
+const PH = (n: string) => `ph/${n}.glb`, SF = (n: string) => `models/sketchfab/${n}.glb`;
 export const PROPS: Record<string, string> = {
   boulder_01: PH('boulder_01'), boulder_02: PH('namaqualand_boulder_02'), boulder_04: PH('namaqualand_boulder_04'), boulder_05: PH('namaqualand_boulder_05'),
   rock_07: PH('rock_07'), rock_09: PH('rock_09'), rock_moss: PH('rock_moss_set_01'),
   dead_trunk: PH('dead_tree_trunk'), dead_trunk_02: PH('dead_tree_trunk_02'), stump: PH('tree_stump_01'),
   lifebuoy: PH('lifebuoy'), buoy: PH('ocean_buoy'), crate: PH('wooden_crate_02'), plastic_crate: PH('plastic_crate_01'), drum: PH('Barrel_01'),
   bucket: PH('wooden_bucket_01'),
-  fishing_supplies: 'assets/models/sketchfab/fishing_supplies.glb',
-  fishing_lure: 'assets/models/sketchfab/fishing_lure_treble.glb',
-  coral_reef: 'assets/models/sketchfab/coral_game_6k.glb'
+  fishing_supplies: SF('fishing_supplies'),
+  fishing_lure: SF('fishing_lure_treble'),
+  coral_reef: SF('coral_game_6k'),
+  tacklebox: SF('tacklebox'), vietboat: SF('vietboat'), oldboat: SF('oldboat'), stilthouse: SF('stilthouse'), lotus: SF('lotus')
 };
 export type PersonId = 'angler_m' | 'angler_f' | 'angler_w' | 'guard';
 
@@ -21,14 +27,19 @@ export interface PropClone { obj: THREE.Object3D; halfW: number; halfD: number; 
 
 export class RealisticAssetManager {
   private loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  private texLoader = new THREE.TextureLoader();
+  private ktx = new KTX2Loader().setTranscoderPath(import.meta.env.DEV ? '/node_modules/three/examples/jsm/libs/basis/' : './basis/');
   private props = new Map<string, Promise<Entry | null>>();
   private ready = new Map<string, Entry>();
   private people = new Map<PersonId, Promise<GLTF | null>>();
   private ground = new Map<string, { map: THREE.Texture; normal: THREE.Texture }>();
   private pendingTex: Promise<unknown>[] = [];
 
-  constructor(private anisotropy = 8) {}
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    this.ktx.detectSupport(renderer);
+    this.loader.setKTX2Loader(this.ktx);
+  }
+  private anisotropy: number;
 
   /** Nạp đúng những gì một bản đồ cần; mỗi file chỉ tải một lần. */
   public async ensureProps(keys: string[]): Promise<void> { await Promise.all(keys.map(k => this.loadProp(k))); }
@@ -42,7 +53,7 @@ export class RealisticAssetManager {
     const url = PROPS[key];
     if (!url) { console.warn('[Assets] chưa khai báo', key); return null; }
     try {
-      const gltf = await this.loader.loadAsync('./' + url);
+      const gltf = await this.loader.loadAsync(ROOT + url);
       gltf.scene.updateMatrixWorld(true);
       gltf.scene.traverse(o => {
         const m = o as THREE.Mesh;
@@ -83,7 +94,7 @@ export class RealisticAssetManager {
 
   public loadPerson(id: PersonId): Promise<GLTF | null> {
     let p = this.people.get(id);
-    if (!p) this.people.set(id, (p = this.loader.loadAsync(`./assets/models/people/${id}.glb`).catch(e => { console.warn('[Assets] không nạp được nhân vật', id, e); return null; })));
+    if (!p) this.people.set(id, (p = this.loader.loadAsync(`${ROOT}models/people/${id}.glb`).catch(e => { console.warn('[Assets] không nạp được nhân vật', id, e); return null; })));
     return p;
   }
 
@@ -91,21 +102,24 @@ export class RealisticAssetManager {
   public groundTexture(name: string): { map: THREE.Texture; normal: THREE.Texture } {
     let t = this.ground.get(name);
     if (!t) {
-      const load = (s: string, srgb: boolean) => {
-        let done!: () => void;
-        this.pendingTex.push(new Promise<void>(r => (done = r)));
-        const x = this.texLoader.load(`./assets/tex/${name}_${s}.jpg`, () => done(), undefined, () => { console.warn('[Assets] thiếu ảnh', name, s); done(); });
-        x.wrapS = x.wrapT = THREE.RepeatWrapping;
-        x.anisotropy = this.anisotropy;
-        if (srgb) x.colorSpace = THREE.SRGBColorSpace;
+      // Trả về ngay một texture rỗng để vật liệu gắn vào, dữ liệu nén chép vào sau khi tải xong.
+      const load = (s: string) => {
+        const x = new THREE.CompressedTexture([], 4, 4);
+        this.pendingTex.push(this.ktx.loadAsync(`${ROOT}tex/${name}_${s}.ktx2`).then(t => {
+          x.copy(t as THREE.CompressedTexture);
+          x.wrapS = x.wrapT = THREE.RepeatWrapping;
+          x.anisotropy = this.anisotropy;
+          x.needsUpdate = true;
+        }, () => console.warn('[Assets] thiếu ảnh', name, s)));
         return x;
       };
-      this.ground.set(name, (t = { map: load('diff', true), normal: load('nor', false) }));
+      this.ground.set(name, (t = { map: load('diff'), normal: load('nor') }));
     }
     return t;
   }
   /** Trả bộ nhớ GPU của mọi thứ dùng chung; bản trên RAM còn nguyên nên bản đồ sau cần gì sẽ tự nạp lại nấy. */
   public releaseGpu() {
+    releaseFishModels();
     for (const t of this.ground.values()) { t.map.dispose(); t.normal.dispose(); }
     for (const e of this.ready.values()) e.template.traverse(o => {
       const m = o as THREE.Mesh;
@@ -113,6 +127,42 @@ export class RealisticAssetManager {
       m.geometry.dispose();
       for (const v of Object.values(m.material)) if (v instanceof THREE.Texture) v.dispose();
     });
+  }
+  /** Model cá thật cho các loài sắp xuất hiện; loài nào thiếu file thì vẫn có thân dựng bằng code. */
+  public async ensureFish(species: SpeciesRecord[]): Promise<void> {
+    const need = new Map<string, SpeciesRecord>();
+    for (const s of species) { const m = fishModelOf(s); if (m && !hasFishModel(m)) need.set(m, s); }
+    await Promise.all([...need].map(async ([name, sp]) => {
+      try {
+        const mesh = this.meshesOf(await this.loader.loadAsync(ROOT + SF(name)))[0];
+        registerFishModel(name, bodyOf(sp), mesh.geo, mesh.mat);
+      } catch (e) { console.warn('[Assets] không nạp được cá', name, e); }
+    }));
+  }
+  /** Máy câu hai mảnh: thân và tay quay. */
+  public async loadReel() {
+    try { return this.meshesOf(await this.loader.loadAsync(ROOT + SF('reel'))); } catch (e) { console.warn('[Assets] không nạp được máy câu', e); return null; }
+  }
+  /** Đỉnh trong GLB được lượng tử hoá; trải ra số thực kèm biến đổi của nút để shader đọc đúng toạ độ. */
+  private meshesOf(gltf: GLTF) {
+    const out: { name: string; geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial }[] = [];
+    gltf.scene.updateMatrixWorld(true);
+    gltf.scene.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const g = new THREE.BufferGeometry(), a = m.geometry.attributes;
+      for (const [k, n] of [['position', 3], ['normal', 3], ['uv', 2]] as const) {
+        const s = a[k], f = new Float32Array(s.count * n);
+        for (let i = 0; i < s.count; i++) { f[i * n] = s.getX(i); f[i * n + 1] = s.getY(i); if (n === 3) f[i * n + 2] = s.getZ(i); }
+        g.setAttribute(k, new THREE.BufferAttribute(f, n));
+      }
+      g.setIndex(m.geometry.index);
+      const mat = m.material as THREE.MeshStandardMaterial;
+      const t = mat.map; // KHR_texture_transform đi kèm lượng tử hoá UV
+      if (t) { t.updateMatrix(); const uv = g.attributes.uv as THREE.BufferAttribute; if (!t.matrix.equals(new THREE.Matrix3())) { uv.applyMatrix3(t.matrix); for (const x of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) if (x) { x.offset.set(0, 0); x.repeat.set(1, 1); x.rotation = 0; x.updateMatrix(); } } t.anisotropy = this.anisotropy; }
+      out.push({ name: o.name || o.parent?.name || '', geo: g.applyMatrix4(m.matrixWorld), mat });
+    });
+    return out;
   }
   public async texturesReady() { await Promise.all(this.pendingTex); this.pendingTex = []; }
 }

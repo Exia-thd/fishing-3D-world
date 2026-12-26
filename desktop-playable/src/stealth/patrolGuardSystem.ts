@@ -56,6 +56,7 @@ export class PatrolGuardSystem {
       this.group.remove(g.root, g.fan, g.lamp, g.lamp.target);
     }
     this.guards = [];
+    this.group.clear(); // cả đèn bù
   }
 
   public async spawnForMap(routes: THREE.Vector3[][]) {
@@ -97,6 +98,8 @@ export class PatrolGuardSystem {
       this.group.add(root, fan, lamp, lamp.target);
       this.guards.push({ root, human, fan, fanMat, lamp, route, wp: 1, wait: 0, lookYaw: 0, lastSeen: route[0].clone(), sees: false, fanT: 0 });
     }
+    // Luôn đủ 2 đèn: số đèn trong cảnh đổi thì mọi shader phải biên dịch lại, mất vài giây.
+    for (let i = this.guards.length; i < 2; i++) { const off = new THREE.SpotLight(0, 0, 1); this.group.add(off, off.target); }
   }
 
   public tick(dt: number, player: THREE.Vector3, crouching: boolean, rodStashed: boolean, fishing: boolean, noiseM: number, light01: number, night01: number) {

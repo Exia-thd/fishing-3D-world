@@ -3,12 +3,19 @@ setTimeout(() => { console.log('QUÁ GIỜ'); process.exit(2); }, 75000).unref()
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const URL0 = process.env.GAME_URL ?? 'http://localhost:4200/?debug';
 /** Mở game trong Chrome thật (GPU qua D3D11), chờ nạp xong. */
-export async function open({ play = true, w = 1480, h = 900 } = {}) {
-  const b = await p.launch({ executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', `--window-size=${w},${h}`, '--disable-frame-rate-limit', '--disable-gpu-vsync'], defaultViewport: { width: w, height: h }, protocolTimeout: 180000 });
+export async function open({ play = true, uncapped = false, w = 1480, h = 900 } = {}) {
+  const b = await p.launch({ executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', `--window-size=${w},${h}`, ...(uncapped ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])], defaultViewport: { width: w, height: h }, protocolTimeout: 180000 });
   const g = await b.newPage(), errors = [];
   g.on('pageerror', e => { errors.push(e.message); console.log('PAGEERR', e.message); });
   g.on('console', m => { if (['error', 'warn'].includes(m.type())) { errors.push(m.text()); console.log('CONSOLE', m.text().slice(0, 700)); } });
   g.on('response', r => { if (r.status() >= 400) console.log('404', r.url()); });
+  // Khoá chuột GIẢ: Chrome chạy ẩn vẫn giam con trỏ thật của người đang dùng máy, nên không bao giờ gọi khoá thật.
+  await g.evaluateOnNewDocument(() => {
+    let el = null; const set = v => { if (el === v) return; el = v; setTimeout(() => document.dispatchEvent(new Event('pointerlockchange'))); };
+    Object.defineProperty(Document.prototype, 'pointerLockElement', { get: () => el, configurable: true });
+    Element.prototype.requestPointerLock = function () { set(this); return Promise.resolve(); };
+    Document.prototype.exitPointerLock = () => set(null);
+  });
   await g.goto(URL0);
   await g.waitForFunction('window.__g && __g.ready() && document.getElementById("btn-start-play")', { timeout: 40000 });
   if (play) { await g.click('#btn-start-play'); await sleep(500); }

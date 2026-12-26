@@ -48,6 +48,7 @@ export class Water {
   public time = 0;
   public reflections = true;
   private mat: THREE.ShaderMaterial;
+  public get reflectionTarget() { return this.rt; }
   private rt = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, samples: 0 });
   private cam = new THREE.PerspectiveCamera();
   private texMatrix = new THREE.Matrix4();

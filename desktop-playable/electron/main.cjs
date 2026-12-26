@@ -28,7 +28,9 @@ function createWindow() {
     backgroundColor: '#07131e',
     webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, preload: path.join(__dirname, 'preload.cjs') }
   });
-  win.once('ready-to-show', () => win.show());
+  // Kiểm thử tự động: mở ngoài vùng màn hình, không giành chuột và bàn phím của người đang dùng máy.
+  if (process.argv.includes('--game-offscreen')) { win.setFocusable(false); win.setSkipTaskbar(true); win.setPosition(0, 6000); win.once('ready-to-show', () => win.showInactive()); }
+  else win.once('ready-to-show', () => win.show());
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen());
   });

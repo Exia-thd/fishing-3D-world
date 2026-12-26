@@ -4,14 +4,16 @@ Ngày khảo sát: 2026-12-26. Đối tượng: bản đang chơi được `desk
 
 ## 0. Tình trạng (2026-12-26)
 
-Đã làm trên nhánh `feat/upgrade`, bản 6.0.0. Các mục 1–6 bên dưới là bản khảo sát ban đầu, giữ nguyên để đối chiếu.
+Đã làm trên nhánh `feat/upgrade`, bản 6.0.0 rồi 6.1.0. Các mục 1–6 bên dưới là bản khảo sát ban đầu, giữ nguyên để đối chiếu.
 
 | Phase | Tình trạng |
 |---|---|
 | 0–2 | Xong. Các build cũ chưa xóa vì chưa có đồng ý |
-| 3 | Xong. Nhân vật lấy từ Microsoft Rocketbox (MIT), cá dựng bằng code, không dùng model cá Sketchfab |
-| 4 | Xong, cả 12 vùng thay vì 3. Cảnh dựng bằng code cộng Poly Haven, không dùng các model cảnh Sketchfab đã đề xuất |
-| 5 | Xong cửa hàng, cấp, nhiệm vụ, sổ cá, bảo vệ, đóng gói. **Chưa làm:** nét riêng cho từng bản đồ trong 100 bản đồ, nén texture KTX2 |
+| 3 | Xong. Nhân vật lấy từ Microsoft Rocketbox (MIT), cá dựng bằng code; bản 6.1.0 thay 6 dáng cá bằng model Sketchfab (lóc, chẽm, cờ buồm, marlin, chó, nục heo), dùng cho 11 loài |
+| 4 | Xong, cả 12 vùng thay vì 3. Cảnh dựng bằng code cộng Poly Haven, bản 6.1.0 thêm thuyền, nhà sàn, sen, hộp đồ câu và máy câu từ Sketchfab |
+| 5 | Xong cửa hàng, cấp, nhiệm vụ, sổ cá, bảo vệ, đóng gói. Bản 6.1.0 thêm nét riêng cho cả 100 bản đồ và texture KTX2 |
+
+Model đề xuất nhưng không dùng: cá tầm (giấy phép cấm thương mại hoặc tư thế cong không dùng được), cá rô phi (game không có loài này), cần câu, tre và đước (bản dựng bằng code hợp hơn hoặc nhẹ hơn).
 
 ## 1. Kết luận
 
