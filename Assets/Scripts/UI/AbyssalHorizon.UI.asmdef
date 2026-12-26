@@ -1,0 +1,20 @@
+{
+  "name": "AbyssalHorizon.UI",
+  "rootNamespace": "AbyssalHorizon.UI",
+  "references": [
+    "AbyssalHorizon.Physics",
+    "AbyssalHorizon.Ecosystem",
+    "AbyssalHorizon.Character",
+    "AbyssalHorizon.Sonar",
+    "AbyssalHorizon.World"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

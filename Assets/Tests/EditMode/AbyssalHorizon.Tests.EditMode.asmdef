@@ -1,0 +1,25 @@
+{
+  "name": "AbyssalHorizon.Tests.EditMode",
+  "rootNamespace": "AbyssalHorizon.Tests.EditMode",
+  "references": [
+    "AbyssalHorizon.Physics",
+    "AbyssalHorizon.Ecosystem",
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

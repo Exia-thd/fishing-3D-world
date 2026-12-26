@@ -1,0 +1,20 @@
+AssetID,AssetName,Category,SourcePlatform,SourceURL,Author,LicenseType,AttributionRequired,RequiredAttributionText,CommercialUseVerified
+GIS_001,Copernicus DEM GLO-30,Elevation DEM,Copernicus Data Space,https://dataspace.copernicus.eu/,DLR / Airbus / ESA,Copernicus Free Commercial,Yes,"produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",Yes
+GIS_002,GEBCO 2026 Gridded Bathymetry,Ocean Bathymetry,GEBCO,https://www.gebco.net/data-products/gridded-bathymetry-data,GEBCO Compilation Group,Public Domain,No,"GEBCO Compilation Group (2026) GEBCO_2026 Grid",Yes
+GIS_003,USGS 3DEP Elevation,US Elevation DEM,USGS,https://www.usgs.gov/3d-elevation-program,U.S. Geological Survey,Public Domain,No,"U.S. Geological Survey 3D Elevation Program",Yes
+ENV_001,Quixel Megascans & Megaplants Core Library,Environment PBR & Foliage,Fab,https://www.fab.com/,Epic Games / Quixel,Fab Standard License,No,"Quixel Megascans under Fab Standard License (not for resale as standalone assets)",Yes
+ENV_002,Poly Haven HDRI & PBR Materials,Sky HDRI & Surfaces,Poly Haven,https://polyhaven.com/,Poly Haven Contributors,CC0,No,"",Yes
+ENV_003,ambientCG PBR Textures,Terrain & Rock PBR,ambientCG,https://ambientcg.com/,Lennart Demes,CC0,No,"",Yes
+FISH_001,ffish.asia Photogrammetry Fish Scans,Fish 3D Scans,Sketchfab,https://sketchfab.com/ffishAsia-and-floraZia,ffish.asia / floraZia.com,CC0 / CC BY 4.0,Yes,"3D fish scans courtesy of ffish.asia / floraZia.com (CC BY 4.0 / CC0)",Yes
+CORAL_001,Smithsonian 3D Open Access Corals,Coral & Shell Scans,Smithsonian,https://www.si.edu/openaccess,Smithsonian Institution,CC0,No,"",Yes
+AI3D_001,Microsoft TRELLIS.2 Generated Assets,AI 3D Rare Fish & Lures,GitHub / HuggingFace,https://github.com/microsoft/TRELLIS,Microsoft Research,MIT,No,"",Yes
+CODE_001,Project Abyssal Horizon Procedural Core,Original C# / HLSL / Data,Local Repository,https://github.com/Exia-thd/fishing-3D-world,Project Abyssal Horizon Team,Proprietary / Project License,No,"",Yes
+CHAR_001,Three.js Soldier Rigged Human,Rigged Human Character,GitHub (mrdoob/three.js),https://github.com/mrdoob/three.js/blob/dev/examples/models/gltf/Soldier.glb,Three.js Contributors / Mixamo,MIT,No,"",Yes
+CHAR_002,Avaturn & TalkingHead Realistic Human Avatars,Realistic Human Characters,GitHub (met4citizen/TalkingHead),https://github.com/met4citizen/TalkingHead/tree/main/avatars,TalkingHead / ReadyPlayerMe / Avaturn,MIT,No,"",Yes
+FISH_002,Khronos BarramundiFish PBR Model,Photorealistic 3D Fish,GitHub (KhronosGroup/glTF-Sample-Assets),https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/BarramundiFish,Khronos Group / Microsoft,CC0 / Public Domain,No,"",Yes
+ENV_004,Poly Haven Photogrammetry Nature & Boat Pack,3D Boulders Trees Ferns Boat & Pier Props,Poly Haven API,https://polyhaven.com/models,Poly Haven Contributors,CC0,No,"Powered by Poly Haven (CC0)",Yes
+SKF_001,High Quality Realistic Man Character,Realistic Human Character,Sketchfab,https://sketchfab.com/3d-models/b730b58e1ffa418daf84e10a822ec08b,hammer.gamedev,CC BY 4.0,Yes,"High Quality Realistic Man Character by hammer.gamedev (Sketchfab)",Yes
+SKF_002,Ariake Stream Catfish (ffish.asia),Photogrammetry Fish Scan,Sketchfab,https://sketchfab.com/3d-models/51e0cc7840c54790bfd674d70dfb6bab,ffishAsia-and-floraZia,CC0,No,"ffish.asia / floraZia.com (CC0)",Yes
+SKF_003,Largemouth Bass / Trout / Carp / Tuna Pack,Realistic Game Fish Models,Sketchfab,https://sketchfab.com/,faerbogdan99 / E.A.Cornell / sdpm / dhjwdwd,CC BY 4.0,Yes,"Fish models by faerbogdan99, E.A.Cornell, sdpm, dhjwdwd (Sketchfab)",Yes
+SKF_004,Fishing Boat / Motorboat / Supplies / Lure,Fishing Watercraft & Tackle Props,Sketchfab,https://sketchfab.com/,stokhuis / ITZCLIX2 / FrodoUndead / davidg.dev,CC BY 4.0,Yes,"Fishing boat & tackle props by stokhuis, ITZCLIX2, FrodoUndead, davidg.dev (Sketchfab)",Yes
+SKF_005,Smithsonian Pocillopora & Stylaster Corals,Museum Coral Scans,Sketchfab,https://sketchfab.com/Smithsonian,Smithsonian Institution,CC0,No,"Smithsonian 3D Open Access (CC0)",Yes

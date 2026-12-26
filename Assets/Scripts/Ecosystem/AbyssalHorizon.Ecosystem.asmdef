@@ -1,0 +1,16 @@
+{
+  "name": "AbyssalHorizon.Ecosystem",
+  "rootNamespace": "AbyssalHorizon.Ecosystem",
+  "references": [
+    "AbyssalHorizon.Physics"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

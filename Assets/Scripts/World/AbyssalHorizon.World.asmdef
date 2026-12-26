@@ -1,0 +1,26 @@
+{
+  "name": "AbyssalHorizon.World",
+  "rootNamespace": "AbyssalHorizon.World",
+  "references": [
+    "AbyssalHorizon.Physics",
+    "AbyssalHorizon.Ecosystem",
+    "AbyssalHorizon.Character",
+    "AbyssalHorizon.Sonar",
+    "Unity.RenderPipelines.HighDefinition.Runtime"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [
+    {
+      "name": "com.unity.render-pipelines.high-definition",
+      "expression": "17.0.0",
+      "define": "HAS_UNITY_HDRP"
+    }
+  ],
+  "noEngineReferences": false
+}

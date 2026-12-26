@@ -1,0 +1,24 @@
+{
+  "name": "AbyssalHorizon.Character",
+  "rootNamespace": "AbyssalHorizon.Character",
+  "references": [
+    "AbyssalHorizon.Physics",
+    "AbyssalHorizon.Ecosystem",
+    "Unity.InputSystem"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [
+    {
+      "name": "com.unity.inputsystem",
+      "expression": "1.0.0",
+      "define": "HAS_UNITY_INPUT_SYSTEM"
+    }
+  ],
+  "noEngineReferences": false
+}

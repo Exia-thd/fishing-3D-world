@@ -1,0 +1,24 @@
+{
+  "name": "AbyssalHorizon.Editor",
+  "rootNamespace": "AbyssalHorizon.Editor",
+  "references": [
+    "AbyssalHorizon.Physics",
+    "AbyssalHorizon.Ecosystem",
+    "AbyssalHorizon.Character",
+    "AbyssalHorizon.Sonar",
+    "AbyssalHorizon.World",
+    "AbyssalHorizon.UI",
+    "AbyssalHorizon.Multiplayer"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
