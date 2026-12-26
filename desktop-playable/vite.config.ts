@@ -1,31 +1,31 @@
-import { defineConfig } from 'vite';
-import fs from 'fs';
-import path from 'path';
+import { defineConfig, type Plugin } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
 
-// Automatically syncs Unity's canonical 262-species JSON & 100-maps CSV into public/data/
-function syncCanonicalDataPlugin() {
+/** Chỉ những thứ này được đi kèm bản phát hành; mỗi mục có dòng giấy phép tương ứng trong ASSET_LICENSES.csv. */
+const SHIPPED = [
+  'ph', 'tex', 'models/people',
+  'models/sketchfab/fishing_supplies.glb', 'models/sketchfab/fishing_lure_treble.glb', 'models/sketchfab/coral_game_6k.glb'
+];
+/** public/assets còn chứa mô hình cũ không được dùng thương mại, nên không chép nguyên thư mục public. */
+function shipAssets(): Plugin {
   return {
-    name: 'sync-canonical-data',
-    buildStart() {
-      const srcDir = path.resolve(__dirname, '../Assets/Resources/Data');
-      const dstDir = path.resolve(__dirname, 'public/data');
-      fs.mkdirSync(dstDir, { recursive: true });
-      for (const f of ['fish_species_250.json', '100_maps_manifest.csv']) {
-        const src = path.join(srcDir, f);
-        if (fs.existsSync(src)) {
-          fs.copyFileSync(src, path.join(dstDir, f));
-        }
+    name: 'ship-assets',
+    apply: 'build',
+    closeBundle() {
+      for (const rel of SHIPPED) {
+        const src = path.resolve(__dirname, 'public/assets', rel);
+        if (!fs.existsSync(src)) this.error(`Thiếu tài nguyên ${rel}. Chạy "npm run assets" trước khi build.`);
+        fs.cpSync(src, path.resolve(__dirname, 'dist/assets', rel), { recursive: true });
       }
+      fs.copyFileSync(path.resolve(__dirname, '../ASSET_LICENSES.csv'), path.resolve(__dirname, 'dist/ASSET_LICENSES.csv'));
     }
   };
 }
 
 export default defineConfig({
   base: './',
-  plugins: [syncCanonicalDataPlugin()],
-  build: {
-    outDir: 'dist',
-    emptyOutDir: true,
-    target: 'es2022'
-  }
+  plugins: [shipAssets()],
+  server: { watch: { ignored: ['**/tests/**', '**/tools/**'] } },
+  build: { outDir: 'dist', emptyOutDir: true, copyPublicDir: false, target: 'es2022', chunkSizeWarningLimit: 1500 }
 });

@@ -1,0 +1,12 @@
+<body style="margin:0;background:#556"><script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+const r=new THREE.WebGLRenderer({antialias:true});r.setSize(1480,900);document.body.append(r.domElement);
+const s=new THREE.Scene();s.background=new THREE.Color(0x667788);s.add(new THREE.HemisphereLight(0xffffff,0x445544,1.6));const d=new THREE.DirectionalLight(0xffffff,2.5);d.position.set(3,5,6);s.add(d);
+const cam=new THREE.PerspectiveCamera(30,1480/900,.1,100);cam.position.set(0,1.2,15);cam.lookAt(0,1,0);
+const names=['angler_m','angler_f','angler_w','guard'];const clips=['idle','walk','sprint','crouch_walk','roll','kneel'];
+let i=0;for(const n of names){const g=await new GLTFLoader().loadAsync('/assets/models/people/'+n+'.glb');
+ const {clone}=await import('three/examples/jsm/utils/SkeletonUtils.js');
+ for(const c of clips.slice(0,n==='angler_m'?6:n==='guard'?2:1)){const o=clone(g.scene);o.position.x=-5+i*1.05;s.add(o);const m=new THREE.AnimationMixer(o);m.clipAction(g.animations.find(a=>a.name===c)).play();m.setTime(.35);i++;}}
+r.render(s,cam);window.done=1;
+</script>

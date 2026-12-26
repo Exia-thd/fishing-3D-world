@@ -1,0 +1,16 @@
+<body style="margin:0;background:#556"><script type="module">
+import * as THREE from 'three';
+import { singleFish } from '/src/fish/fishMesh.ts';
+import { bodyOf, BODY_KEYS } from '/src/fish/fishBodies.ts';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+const { species } = await (await fetch('/@fs/E:/GameDEV/fishing-3D-world/Assets/Resources/Data/fish_species_250.json')).json();
+const r=new THREE.WebGLRenderer({antialias:true});r.setSize(1480,900);r.toneMapping=THREE.ACESFilmicToneMapping;document.body.append(r.domElement);
+const s=new THREE.Scene();s.background=new THREE.Color(0x9fb0b8);s.environment=new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment()).texture;
+const d=new THREE.DirectionalLight(0xffffff,1.6);d.position.set(2,6,5);s.add(d);
+const cam=new THREE.PerspectiveCamera(28,1480/900,.1,100);cam.position.set(0,1.2,13);cam.lookAt(0,0,0);
+const q=new URLSearchParams(location.search).get('set');
+const names=['Giant Mekong Catfish','Channa micropeltes','Datnioides','Pseudoplatystoma','Phractocephalus','Chitala','Cyprinus','Lates calcarifer','Epinephelus','Cichla','Gnathanodon','Oncorhynchus','Perca','Barbonymus','Hampala'];
+const list=q==='2'?names.map(n=>species.find(x=>(x.commonNameEN+x.scientificName).includes(n))).filter(Boolean):BODY_KEYS.map(k=>species.find(x=>bodyOf(x)===k));
+list.forEach((sp,i)=>{const b=singleFish(sp,'Normal',1.45);const c=5;b.mesh.position.set(((i%c)-2)*1.95+0.1,2.3-Math.floor(i/c)*1.15,0);b.mesh.rotation.y=-Math.PI/2+.25;s.add(b.mesh);});
+r.render(s,cam);console.log(list.map(x=>x.commonNameVI).join(' | '));window.done=1;
+</script>

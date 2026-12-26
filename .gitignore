@@ -70,5 +70,14 @@ __pycache__/
 desktop-playable/node_modules/
 desktop-playable/dist/
 desktop-playable/public/data/
-desktop-playable/public/assets/
+# Tải lại được bằng "npm run assets"; chỉ giữ trong git những gì không tự tải được
+desktop-playable/public/assets/*
+!desktop-playable/public/assets/models/
+desktop-playable/public/assets/models/*
+!desktop-playable/public/assets/models/people/
+!desktop-playable/public/assets/models/sketchfab/
+desktop-playable/public/assets/models/sketchfab/*
+!desktop-playable/public/assets/models/sketchfab/fishing_supplies.glb
+!desktop-playable/public/assets/models/sketchfab/fishing_lure_treble.glb
+!desktop-playable/public/assets/models/sketchfab/coral_game_6k.glb
 release-win-x64/

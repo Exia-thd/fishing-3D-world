@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FightSim, FightTackle, FightWorld } from './fightSim';
 
 export type RodClass =
   | 'UltralightFinesse'
@@ -559,24 +560,35 @@ export class FishingPhysicsEngine {
   private pauseTimer = 0;
   private isReeling = false;
   private isPumping = false;
-  private hookedFishPos = new THREE.Vector3();
-  private hookedFishPullN = 0;
+  /** Trận dòng cá đang diễn ra (null khi không có cá dính lưỡi). */
+  public fight: FightSim | null = null;
+  public world: FightWorld = { bedHeight: () => -10, snags: [] };
+  public fightLean = 0;
+  public nibbleTimer = 0;     // phao nhấp nhô khi cá rỉa thử
+  public biteTimer = 0;       // thời gian còn lại để đóng lưỡi
+  public biteWindowSec = 1.2;
+  private pendingFish = { weightKg: 1, archetype: 'BottomRoller', pos: new THREE.Vector3() };
 
   public onEvent?: (msg: string, kind?: 'info' | 'warn' | 'alert' | 'good') => void;
   public onLineSnapped?: () => void;
   public onFishSpitHook?: () => void;
+  public onBiteMissed?: () => void;
+  public onHooked?: () => void;
+  public onJump?: () => void;
   public onSplashdown?: (distM: number) => void;
   public onCounterSurgePrompt?: () => void;
+  public onCounterSurge?: () => void;
 
   constructor() {
-    this.equipSlot(0);
+    this.equipSlot(0, true);
   }
 
   public get active(): TackleLoadout {
     return this.slots[this.activeSlotIdx];
   }
 
-  public equipSlot(idx: number) {
+  public equipSlot(idx: number, force = false) {
+    if (!force && this.phase !== 'Idle') { this.emit('Thu mồi về trước rồi mới đổi cần!', 'warn'); return; }
     this.activeSlotIdx = Math.max(0, Math.min(this.slots.length - 1, idx));
     this.remainingLineM = this.active.reel.lineCapacityM;
     this.paidOutLineM = 0;
@@ -639,14 +651,49 @@ export class FishingPhysicsEngine {
     }
   }
 
-  public notifyFishBite(fishPos: THREE.Vector3) {
+  /** Cá rỉa thử: phao rung nhẹ, giật lúc này là hụt. */
+  public notifyNibble() {
+    if (this.phase === 'LureInWater') this.nibbleTimer = 0.45;
+  }
+
+  public notifyFishBite(fishPos: THREE.Vector3, weightKg: number, archetype: string, windowSec: number) {
     if (this.phase !== 'LureInWater') return;
     this.phase = 'BiteWindow';
-    this.hookedFishPos.copy(fishPos);
+    this.nibbleTimer = 0;
+    this.biteWindowSec = this.active.lure.hookType === 'CircleHook' ? windowSec + 0.9 : windowSec;
+    this.biteTimer = this.biteWindowSec;
+    this.pendingFish = { weightKg, archetype, pos: fishPos.clone() };
     const tip = this.active.lure.hookType === 'CircleHook'
       ? 'CÁ CẮN! Giữ LMB thu đều cho Circle Hook tự đóng (KHÔNG giật mạnh RMB)!'
       : 'CÁ CẮN! Nhấn chuột phải [RMB] để giật đóng lưỡi!';
     this.emit(tip, 'alert');
+  }
+
+  private startFight(): true {
+    const p = this.pendingFish;
+    this.phase = 'FishHooked';
+    this.fight = new FightSim(p.weightKg, p.archetype, p.pos, this.lastElastica.tipWorldPos);
+    this.fight.onHeadshake = () => {
+      this.counterSurgeActive = true;
+      this.onCounterSurgePrompt?.();
+    };
+    this.fight.onMissedShake = () => { this.counterSurgeActive = false; this.emit('Hụt nhịp! Dây bị giật mạnh.', 'warn'); };
+    this.fight.onJump = () => this.onJump?.();
+    this.paidOutLineM = this.fight.lineOutM;
+    this.onHooked?.();
+    return true;
+  }
+
+  public fightTackle(): FightTackle {
+    const a = this.active;
+    return {
+      dragKg: this.lastSpool.effectiveDragKg,
+      lineStrengthKg: getEffectiveLineStrengthKg(a.line, this.abrasionWear01),
+      lineCapacityM: a.reel.lineCapacityM,
+      reelSpeedMps: this.lastSpool.cmPerTurn * 0.01 * 1.45,
+      cushion01: Math.min(1, a.line.workingStretch / 0.3) * 0.5 + Math.min(1, this.lastElastica.storedEnergyJ / 35) * 0.5,
+      hookHold01: a.lure.hookType === 'TrebleHook' ? 0.72 : a.lure.hookType === 'CircleHook' ? 0.92 : 0.84
+    };
   }
 
   public attemptHookset(hardStrikeRMB: boolean): boolean {
@@ -656,38 +703,26 @@ export class FishingPhysicsEngine {
       if (hardStrikeRMB) {
         this.emit('Giật mạnh làm tuột Circle Hook! Hãy giữ LMB thu đều thay vì giật RMB.', 'warn');
         this.phase = 'LureInWater';
+        this.onBiteMissed?.();
         return false;
       }
-      this.phase = 'FishHooked';
+      this.startFight();
       this.emit('Circle Hook tự đóng gọn khóe miệng! (+Thưởng Bảo Tồn)', 'good');
       return true;
     }
     if (!hardStrikeRMB && hook !== 'TrebleHook') return false;
-    this.phase = 'FishHooked';
-    this.emit('Đóng lưỡi thành công! Bắt đầu dòng cá — giữ nhịp & sẵn sàng Counter-Surge [E]!', 'good');
+    this.startFight();
+    this.emit('Đóng lưỡi! Cá chạy thì để côn nhả, cá mệt thì thu. [A]/[D] nghiêng cần ngược hướng cá.', 'good');
     return true;
-  }
-
-  public updateHookedFish(pos: THREE.Vector3, pullN: number, triggerHeadshake: boolean, rubbingSnag: boolean) {
-    this.hookedFishPos.copy(pos);
-    this.hookedFishPullN = pullN;
-    if (rubbingSnag) {
-      this.abrasionWear01 = Math.min(1, this.abrasionWear01 + 0.08 * FIXED_DT);
-    }
-    if (triggerHeadshake && !this.counterSurgeActive) {
-      this.counterSurgeActive = true;
-      this.counterSurgeTimer = 0.85;
-      this.onCounterSurgePrompt?.();
-      this.emit('COUNTER-SURGE! Nhấn [E] hoặc [Mouse4] ngay để Bow-to-the-Fish!', 'alert');
-    }
   }
 
   public triggerCounterSurge(): boolean {
     if (this.phase !== 'FishHooked' || !this.counterSurgeActive) return false;
+    if (!this.fight?.bow()) return false;
     this.counterSurgeActive = false;
     this.counterSurgeTimer = 0;
-    this.lineTensionKg *= 0.6;
-    this.emit('PERFECT COUNTER-SURGE! Hấp thụ xung lực lắc đầu hoàn hảo!', 'good');
+    this.onCounterSurge?.();
+    this.emit('ĐÚNG NHỊP! Hạ cần đỡ cú lắc đầu.', 'good');
     return true;
   }
 
@@ -697,7 +732,11 @@ export class FishingPhysicsEngine {
     this.remainingLineM = this.active.reel.lineCapacityM;
     this.lineTensionKg = 0;
     this.counterSurgeActive = false;
-    this.hookedFishPullN = 0;
+    this.fight = null;
+    this.fightLean = 0;
+    this.nibbleTimer = 0;
+    this.isReeling = false;
+    this.isPumping = false;
     this.dcWhinePitch = 0;
     this.lastSpool = evaluateSpool(this.active.reel, this.remainingLineM, this.dragTempC);
   }
@@ -770,6 +809,12 @@ export class FishingPhysicsEngine {
       this.lastSpool = evaluateSpool(this.active.reel, this.remainingLineM, this.dragTempC);
       this.lastElastica = solveRodElastica(this.active.rod, rodButtPos, rodButtQuat, new THREE.Vector3(0, -1.5, 0));
 
+      const ground = this.world.bedHeight(this.lurePos.x, this.lurePos.z);
+      if (ground > -0.08 && this.lurePos.y <= ground && this.lureVel.y < 0) {
+        this.resetToIdle();
+        this.emit('Mồi rơi lên bờ! Xoay ra mặt nước rồi ném lại.', 'warn');
+        return;
+      }
       if (this.lurePos.y <= 0) {
         this.lurePos.y = 0;
         this.lureVel.multiplyScalar(0.15);
@@ -788,6 +833,17 @@ export class FishingPhysicsEngine {
     }
 
     if (this.phase === 'LureInWater' || this.phase === 'BiteWindow') {
+      this.nibbleTimer = Math.max(0, this.nibbleTimer - FIXED_DT);
+      if (this.phase === 'BiteWindow') {
+        this.biteTimer -= FIXED_DT;
+        if (this.biteTimer <= 0) {
+          this.phase = 'LureInWater';
+          this.presentationScore01 *= 0.5;
+          this.emit('Chậm tay, cá nhả mồi rồi!', 'warn');
+          this.onBiteMissed?.();
+        }
+      }
+      bedY = this.world.bedHeight(this.lurePos.x, this.lurePos.z);
       const toTip = rodTipApprox.clone().sub(this.lurePos);
       const dist = toTip.length();
       const pullDir = dist > 1e-4 ? toTip.multiplyScalar(1 / dist) : new THREE.Vector3(0, 0, -1);
@@ -831,77 +887,47 @@ export class FishingPhysicsEngine {
       const tipForce = this.lurePos.clone().sub(rodTipApprox).normalize().multiplyScalar(this.lineTensionKg * GRAVITY);
       this.lastElastica = solveRodElastica(this.active.rod, rodButtPos, rodButtQuat, tipForce);
 
-      if (dist < 2.4 && this.isReeling && this.phase === 'LureInWater') {
+      if ((dist < 2.4 || bedY > -0.12) && this.isReeling && this.phase === 'LureInWater') {
         this.resetToIdle();
         this.emit('Đã thu mồi về bờ.', 'info');
       }
       return;
     }
 
-    if (this.phase === 'FishHooked') {
-      this.lurePos.copy(this.hookedFishPos);
+    if (this.phase === 'FishHooked' && this.fight) {
+      const f = this.fight;
+      f.abrasion01 = this.abrasionWear01;
+      const end = f.step(FIXED_DT, rodTipApprox, this.fightTackle(), { reeling: this.isReeling, pumping: this.isPumping, lean: this.fightLean }, this.world);
+      this.abrasionWear01 = f.abrasion01;
+      this.lurePos.copy(f.pos);
+      this.lurePos.y += f.jumpY;
+      this.lureVel.copy(f.vel);
+      this.lineTensionKg = f.tensionKg;
+      this.paidOutLineM = f.lineOutM;
+      this.remainingLineM = Math.max(0, this.active.reel.lineCapacityM - f.lineOutM);
+      this.counterSurgeActive = f.headshake;
+      this.counterSurgeTimer = f.headshakeTimer;
 
-      if (this.counterSurgeActive) {
-        this.counterSurgeTimer -= FIXED_DT;
-        if (this.counterSurgeTimer <= 0) {
-          this.counterSurgeActive = false;
-          const cushion = Math.min(1, this.lastElastica.storedEnergyJ / 35) * 0.6 + Math.min(1, this.active.line.workingStretch / 0.3) * 0.4;
-          const tearRisk = (this.active.lure.hookType === 'TrebleHook' ? 0.36 : 0.2) * (1.1 - cushion * 0.8);
-          if (Math.random() < tearRisk) {
-            this.emit('Lỡ nhịp Counter-Surge! Cá lắc đầu văng lưỡi!', 'warn');
-            this.resetToIdle();
-            this.onFishSpitHook?.();
-            return;
-          }
-          this.lineTensionKg *= 1.24;
-          this.emit('Hụt Counter-Surge — phôi cần Elastica gánh lực sốc, căng dây tăng mạnh!', 'warn');
-        }
-      }
-
-      const fishKg = this.hookedFishPullN / GRAVITY;
-      const reelKg = this.isReeling ? this.active.reel.maxBaseDragKg * 0.65 : 0;
-      const pumpKg = this.isPumping ? 3.2 : 0;
-      this.lastSpool = evaluateSpool(this.active.reel, this.remainingLineM, this.dragTempC);
-
-      let lineOutSpd = 0;
-      const rawKg = Math.max(fishKg, reelKg + pumpKg);
-      if (rawKg > this.lastSpool.effectiveDragKg) {
-        const excess = rawKg - this.lastSpool.effectiveDragKg;
-        lineOutSpd = Math.max(0.25, Math.min(18, excess * 1.45));
-        this.paidOutLineM += lineOutSpd * FIXED_DT;
-        this.remainingLineM = Math.max(0, this.active.reel.lineCapacityM - this.paidOutLineM);
-        this.lineTensionKg = this.lastSpool.effectiveDragKg + excess * 0.16;
-      } else {
-        if (this.isReeling) {
-          const gainMps = (this.lastSpool.cmPerTurn * 0.01) * 1.2;
-          this.paidOutLineM = Math.max(0.5, this.paidOutLineM - gainMps * FIXED_DT);
-          this.remainingLineM = Math.min(this.active.reel.lineCapacityM, this.active.reel.lineCapacityM - this.paidOutLineM);
-        }
-        this.lineTensionKg += (rawKg - this.lineTensionKg) * Math.min(1, 10 * FIXED_DT);
-      }
-
-      // Thermal drag washer heating
-      if (lineOutSpd > 0.05) {
-        this.dragTempC += (this.lineTensionKg * GRAVITY * lineOutSpd) * 0.032 * FIXED_DT;
-      }
+      // Đĩa côn nóng lên khi dây bị kéo ra
+      if (f.lineSpeedMps > 0.05) this.dragTempC += f.tensionKg * GRAVITY * f.lineSpeedMps * 0.02 * FIXED_DT;
       this.dragTempC += (25 - this.dragTempC) * 0.08 * FIXED_DT;
       this.dragTempC = Math.max(20, Math.min(160, this.dragTempC));
       this.lastSpool = evaluateSpool(this.active.reel, this.remainingLineM, this.dragTempC);
 
-      const dirToFish = this.hookedFishPos.clone().sub(rodTipApprox);
-      if (dirToFish.lengthSq() > 1e-4) dirToFish.normalize();
-      this.lastElastica = solveRodElastica(this.active.rod, rodButtPos, rodButtQuat, dirToFish.multiplyScalar(this.lineTensionKg * GRAVITY));
+      const dirToFish = this.lurePos.clone().sub(rodTipApprox).normalize();
+      this.lastElastica = solveRodElastica(this.active.rod, rodButtPos, rodButtQuat, dirToFish.multiplyScalar(f.tensionKg * GRAVITY));
 
-      const maxLineKg = getEffectiveLineStrengthKg(this.active.line, this.abrasionWear01);
-      if (this.lineTensionKg > maxLineKg || this.remainingLineM <= 0.1) {
-        this.emit(
-          this.remainingLineM <= 0.1
-            ? 'CẠN SẠCH ỐNG DÂY (SPOOLED)! Cá đã kéo hết dây!'
-            : `NỔ DÂY! Lực căng ${this.lineTensionKg.toFixed(1)} kg vượt giới hạn ${maxLineKg.toFixed(1)} kg (Côn tăng +${this.lastSpool.dragSurgePercent.toFixed(0)}%).`,
-          'warn'
-        );
+      if (end !== 'none') {
+        const t = f.tensionKg;
+        const max = getEffectiveLineStrengthKg(this.active.line, this.abrasionWear01);
         this.resetToIdle();
-        this.onLineSnapped?.();
+        if (end === 'spit') {
+          this.emit('Cá văng lưỡi! Giữ dây căng và bấm [E] khi cá lắc đầu.', 'warn');
+          this.onFishSpitHook?.();
+        } else {
+          this.emit(end === 'spooled' ? 'Cá kéo hết sạch dây! Cần cần khỏe hơn cho con này.' : `ĐỨT DÂY! ${t.toFixed(1)} kg vượt sức dây ${max.toFixed(1)} kg. Nới côn bằng con lăn.`, 'warn');
+          this.onLineSnapped?.();
+        }
       }
       return;
     }

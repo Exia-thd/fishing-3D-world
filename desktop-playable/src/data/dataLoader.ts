@@ -105,7 +105,7 @@ export async function loadCanonicalDatasets(): Promise<{ species: SpeciesRecord[
       region: c[2],
       displayNameVI: c[3],
       displayNameEN: c[4],
-      country: c[5],
+      country: c[5] === 'Vietnam' ? 'Việt Nam' : c[5],
       lat: parseFloat(c[6]) || 11.1,
       lon: parseFloat(c[7]) || 107.1,
       elevationRangeMeters: parseFloat(c[8]) || 65,

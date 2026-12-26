@@ -1,358 +1,118 @@
 import * as THREE from 'three';
-import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
-import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
-export interface AssetManifest {
-  characters: Record<string, string>;
-  animations?: Record<string, string>;
-  fish: Record<string, string>;
-  models: Record<string, string>;
-  textures: Record<string, { diffuse?: string; nor_gl?: string; rough?: string }>;
-  hdris: Record<string, string>;
-}
+/** Chỉ còn tài nguyên có giấy phép rõ ràng; mỗi mục khớp một dòng trong ASSET_LICENSES.csv. */
+const PH = (n: string) => `assets/ph/${n}.glb`;
+export const PROPS: Record<string, string> = {
+  boulder_01: PH('boulder_01'), boulder_02: PH('namaqualand_boulder_02'), boulder_04: PH('namaqualand_boulder_04'), boulder_05: PH('namaqualand_boulder_05'),
+  rock_07: PH('rock_07'), rock_09: PH('rock_09'), rock_moss: PH('rock_moss_set_01'),
+  dead_trunk: PH('dead_tree_trunk'), dead_trunk_02: PH('dead_tree_trunk_02'), stump: PH('tree_stump_01'),
+  lifebuoy: PH('lifebuoy'), buoy: PH('ocean_buoy'), crate: PH('wooden_crate_02'), plastic_crate: PH('plastic_crate_01'), drum: PH('Barrel_01'),
+  bucket: PH('wooden_bucket_01'),
+  fishing_supplies: 'assets/models/sketchfab/fishing_supplies.glb',
+  fishing_lure: 'assets/models/sketchfab/fishing_lure_treble.glb',
+  coral_reef: 'assets/models/sketchfab/coral_game_6k.glb'
+};
+export type PersonId = 'angler_m' | 'angler_f' | 'angler_w' | 'guard';
 
-export interface PbrTextureSet {
-  map: THREE.Texture | null;
-  normalMap: THREE.Texture | null;
-  roughnessMap: THREE.Texture | null;
-}
-
-interface CachedGltfEntry {
-  gltf: GLTF;
-  hasSkin: boolean;
-  size: THREE.Vector3;
-  center: THREE.Vector3;
-  minY: number;
-  unitNormalizedTemplate: THREE.Group | null;
-}
+interface Entry { gltf: GLTF; size: THREE.Vector3; template: THREE.Group }
+export interface PropClone { obj: THREE.Object3D; halfW: number; halfD: number; height: number }
 
 export class RealisticAssetManager {
-  private gltfLoader = new GLTFLoader();
-  private rgbeLoader = new RGBELoader();
+  private loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   private texLoader = new THREE.TextureLoader();
-  private pmrem: THREE.PMREMGenerator;
+  private props = new Map<string, Promise<Entry | null>>();
+  private ready = new Map<string, Entry>();
+  private people = new Map<PersonId, Promise<GLTF | null>>();
+  private ground = new Map<string, { map: THREE.Texture; normal: THREE.Texture }>();
+  private pendingTex: Promise<unknown>[] = [];
 
-  public manifest: AssetManifest | null = null;
-  private gltfCache = new Map<string, CachedGltfEntry>();
-  private nativeSoldierClips = new Map<string, THREE.AnimationClip>();
-  private hdriCache = new Map<string, THREE.Texture>();
-  private pbrCache = new Map<string, PbrTextureSet>();
+  constructor(private anisotropy = 8) {}
 
-  constructor(renderer: THREE.WebGLRenderer) {
-    this.pmrem = new THREE.PMREMGenerator(renderer);
-    this.pmrem.compileEquirectangularShader();
+  /** Nạp đúng những gì một bản đồ cần; mỗi file chỉ tải một lần. */
+  public async ensureProps(keys: string[]): Promise<void> { await Promise.all(keys.map(k => this.loadProp(k))); }
+
+  private loadProp(key: string): Promise<Entry | null> {
+    let p = this.props.get(key);
+    if (!p) this.props.set(key, (p = this.fetchProp(key)));
+    return p;
   }
-
-  public async loadManifest(onProgress?: (label: string, pct: number) => void): Promise<void> {
+  private async fetchProp(key: string): Promise<Entry | null> {
+    const url = PROPS[key];
+    if (!url) { console.warn('[Assets] chưa khai báo', key); return null; }
     try {
-      onProgress?.('Đang nạp model 3D, bảo vệ tuần tra & 12 quần xã...', 8);
-      const res = await fetch('./assets/asset_manifest.json');
-      if (!res.ok) return;
-      this.manifest = (await res.json()) as AssetManifest;
-
-      const tasks: Array<() => Promise<void>> = [];
-
-      if (this.manifest.hdris.river_day) {
-        tasks.push(async () => { await this.getHdri('river_day'); });
-      }
-      for (const texKey of Object.keys(this.manifest.textures)) {
-        tasks.push(async () => { await this.getPbrTextures(texKey, texKey === 'pier_wood' ? 4 : 26); });
-      }
-      // Always preload Soldier.glb FIRST so its clean GLTF Y-up Idle/Walk/Run clips are ready for all avatars & patrolling guards!
-      if (this.manifest.characters.ranger) {
-        tasks.push(async () => {
-          const entry = await this.loadGltf(this.manifest!.characters.ranger);
-          if (entry?.gltf.animations) {
-            for (const c of entry.gltf.animations) {
-              const low = c.name.toLowerCase();
-              if (low.includes('idle')) this.nativeSoldierClips.set('idle', c);
-              else if (low.includes('walk')) this.nativeSoldierClips.set('walk', c);
-              else if (low.includes('run')) this.nativeSoldierClips.set('run', c);
-            }
-          }
-        });
-      }
-      for (const fishKey of Object.keys(this.manifest.fish)) {
-        const url = this.manifest.fish[fishKey];
-        if (url) tasks.push(async () => { await this.loadGltf(url); });
-      }
-      for (const propKey of Object.keys(this.manifest.models)) {
-        const url = this.manifest.models[propKey];
-        if (url) tasks.push(async () => { await this.loadGltf(url); });
-      }
-
-      let done = 0;
-      const total = Math.max(1, tasks.length);
-      for (let i = 0; i < tasks.length; i += 4) {
-        await Promise.all(
-          tasks.slice(i, i + 4).map(async (fn) => {
-            try { await fn(); } catch (e) { console.warn('[AssetManager] Optional asset skipped:', e); }
-            done++;
-            onProgress?.(`Đang nạp tài nguyên 3D (${done}/${total})...`, 12 + Math.round((done / total) * 84));
-          })
-        );
-      }
-      onProgress?.('Sẵn sàng vào hồ câu trộm!', 100);
-    } catch (err) {
-      console.warn('[AssetManager] Manifest fallback:', err);
-    }
+      const gltf = await this.loader.loadAsync('./' + url);
+      gltf.scene.updateMatrixWorld(true);
+      gltf.scene.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.receiveShadow = true;
+        const mat = m.material as THREE.MeshStandardMaterial;
+        if (mat.transparent) { mat.transparent = false; mat.alphaTest = 0.4; mat.depthWrite = true; }
+        if (mat.alphaTest > 0) mat.side = THREE.DoubleSide;
+        if (mat.map) mat.map.anisotropy = this.anisotropy;
+      });
+      const box = new THREE.Box3().setFromObject(gltf.scene), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+      const template = new THREE.Group(), inner = gltf.scene, s = 1 / Math.max(1e-4, size.y);
+      inner.scale.multiplyScalar(s);
+      inner.position.set(-c.x * s, -box.min.y * s, -c.z * s);
+      template.add(inner);
+      const e = { gltf, size, template };
+      this.ready.set(key, e);
+      return e;
+    } catch (err) { console.warn('[Assets] không nạp được', key, err); return null; }
   }
 
-  /**
-   * Retargets Soldier.glb's native GLTF Y-up Idle/Walk/Run animations cleanly onto Avaturn / Brunette
-   * (both are Y-up meters GLTF Mixamo rigs!). Keeps ONLY quaternion tracks (excluding Hips root tilt drift)
-   * so running & walking postures stay 100% upright and anatomically accurate!
-   */
-  public getRetargetedGltfClips(targetRoot: THREE.Object3D): Record<string, THREE.AnimationClip> {
-    const boneMap = new Map<string, string>();
-    targetRoot.traverse((obj) => {
-      if ((obj as THREE.Bone).isBone) {
-        const clean = obj.name.replace(/^mixamorig:?/i, '').toLowerCase();
-        if (!boneMap.has(clean)) boneMap.set(clean, obj.name);
-      }
-    });
-
-    const out: Record<string, THREE.AnimationClip> = {};
-    for (const [key, srcClip] of this.nativeSoldierClips.entries()) {
-      const newTracks: THREE.KeyframeTrack[] = [];
-      for (const track of srcClip.tracks) {
-        if (!track.name.endsWith('.quaternion')) continue;
-        const dotIdx = track.name.lastIndexOf('.');
-        const rawBone = track.name.slice(0, dotIdx);
-        const prop = track.name.slice(dotIdx);
-        const clean = rawBone.replace(/^mixamorig:?/i, '').toLowerCase();
-        const actualBoneName = boneMap.get(clean);
-        if (!actualBoneName) continue;
-
-        const cloned = track.clone();
-        cloned.name = `${actualBoneName}${prop}`;
-        newTracks.push(cloned);
-      }
-      if (newTracks.length > 0) {
-        out[key] = new THREE.AnimationClip(key, srcClip.duration, newTracks);
-      }
-    }
+  /** Bản sao có chiều cao `height` mét, gốc toạ độ ở chân vật. */
+  public cloneProp(key: string, height = 1, castShadow = false): PropClone | null {
+    const e = this.ready.get(key);
+    if (!e) return null;
+    const obj = e.template.clone(true), k = height / Math.max(1e-4, e.size.y);
+    obj.scale.setScalar(height);
+    obj.traverse(o => { if ((o as THREE.Mesh).isMesh) o.castShadow = castShadow; });
+    return { obj, halfW: e.size.x * k * 0.5, halfD: e.size.z * k * 0.5, height };
+  }
+  /** Các lưới đã chuẩn hoá về cao 1 m, dùng cho InstancedMesh. */
+  public propMeshes(key: string): { geo: THREE.BufferGeometry; mat: THREE.Material; matrix: THREE.Matrix4 }[] {
+    const e = this.ready.get(key), out: { geo: THREE.BufferGeometry; mat: THREE.Material; matrix: THREE.Matrix4 }[] = [];
+    e?.template.updateMatrixWorld(true);
+    e?.template.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) out.push({ geo: m.geometry, mat: m.material as THREE.Material, matrix: m.matrixWorld.clone() }); });
     return out;
   }
 
-  public async loadGltf(url: string): Promise<CachedGltfEntry | null> {
-    if (this.gltfCache.has(url)) return this.gltfCache.get(url)!;
-    try {
-      const gltf = await this.gltfLoader.loadAsync(`./${url}`);
-      gltf.scene.updateMatrixWorld(true);
-
-      let hasSkin = false;
-      gltf.scene.traverse((obj) => {
-        if ((obj as THREE.SkinnedMesh).isSkinnedMesh) hasSkin = true;
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = obj as THREE.Mesh;
-          m.castShadow = false;
-          m.receiveShadow = true;
-          if (m.material && !Array.isArray(m.material)) {
-            const mat = m.material as THREE.MeshStandardMaterial;
-            if (mat.transparent || mat.alphaTest > 0) mat.side = THREE.DoubleSide;
-          }
-        }
-      });
-
-      const box = new THREE.Box3().setFromObject(gltf.scene);
-      const size = new THREE.Vector3();
-      const center = new THREE.Vector3();
-      box.getSize(size);
-      box.getCenter(center);
-
-      let unitTemplate: THREE.Group | null = null;
-      if (!hasSkin && size.y > 0.001) {
-        unitTemplate = new THREE.Group();
-        const inner = gltf.scene.clone(true);
-        const s = 1.0 / size.y;
-        inner.scale.multiplyScalar(s);
-        inner.updateMatrixWorld(true);
-        const b2 = new THREE.Box3().setFromObject(inner);
-        const c2 = new THREE.Vector3();
-        b2.getCenter(c2);
-        inner.position.set(-c2.x, -b2.min.y, -c2.z);
-        unitTemplate.add(inner);
-      }
-
-      const entry: CachedGltfEntry = { gltf, hasSkin, size, center, minY: box.min.y, unitNormalizedTemplate: unitTemplate };
-      this.gltfCache.set(url, entry);
-      return entry;
-    } catch (e) {
-      console.warn(`[AssetManager] GLTF load failed (${url}):`, e);
-      return null;
-    }
+  public loadPerson(id: PersonId): Promise<GLTF | null> {
+    let p = this.people.get(id);
+    if (!p) this.people.set(id, (p = this.loader.loadAsync(`./assets/models/people/${id}.glb`).catch(e => { console.warn('[Assets] không nạp được nhân vật', id, e); return null; })));
+    return p;
   }
 
-  public cloneProp(modelKey: string, targetHeightMeters = 1.0, castShadow = false): { obj: THREE.Object3D; halfW: number; halfD: number; height: number } | null {
-    const url = this.manifest?.models?.[modelKey];
-    if (!url) return null;
-    const entry = this.gltfCache.get(url);
-    if (!entry) return null;
-
-    const scaleY = entry.size.y > 0.001 ? targetHeightMeters / entry.size.y : 1;
-    let wrapper: THREE.Object3D;
-
-    if (entry.hasSkin) {
-      const skinnedClone = SkeletonUtils.clone(entry.gltf.scene);
-      skinnedClone.scale.multiplyScalar(scaleY);
-      skinnedClone.updateMatrixWorld(true);
-      const b2 = new THREE.Box3().setFromObject(skinnedClone);
-      const c2 = new THREE.Vector3();
-      b2.getCenter(c2);
-      skinnedClone.position.set(-c2.x, -b2.min.y, -c2.z);
-      const grp = new THREE.Group();
-      grp.add(skinnedClone);
-      wrapper = grp;
-    } else if (entry.unitNormalizedTemplate) {
-      wrapper = entry.unitNormalizedTemplate.clone(true);
-      wrapper.scale.setScalar(targetHeightMeters);
-    } else {
-      wrapper = entry.gltf.scene.clone(true);
+  /** Cặp ảnh màu + pháp tuyến lặp vô hạn. */
+  public groundTexture(name: string): { map: THREE.Texture; normal: THREE.Texture } {
+    let t = this.ground.get(name);
+    if (!t) {
+      const load = (s: string, srgb: boolean) => {
+        let done!: () => void;
+        this.pendingTex.push(new Promise<void>(r => (done = r)));
+        const x = this.texLoader.load(`./assets/tex/${name}_${s}.jpg`, () => done(), undefined, () => { console.warn('[Assets] thiếu ảnh', name, s); done(); });
+        x.wrapS = x.wrapT = THREE.RepeatWrapping;
+        x.anisotropy = this.anisotropy;
+        if (srgb) x.colorSpace = THREE.SRGBColorSpace;
+        return x;
+      };
+      this.ground.set(name, (t = { map: load('diff', true), normal: load('nor', false) }));
     }
-
-    if (castShadow) {
-      wrapper.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
-    }
-
-    return {
-      obj: wrapper,
-      halfW: entry.size.x * scaleY * 0.5,
-      halfD: entry.size.z * scaleY * 0.5,
-      height: targetHeightMeters
-    };
+    return t;
   }
-
-  public async cloneCharacter(charKey: string, tintGuard = false): Promise<{ root: THREE.Object3D; animations: THREE.AnimationClip[]; gltfRetargetClips: Record<string, THREE.AnimationClip> } | null> {
-    const url = this.manifest?.characters?.[charKey];
-    if (!url) return null;
-    const entry = await this.loadGltf(url);
-    if (!entry) return null;
-
-    const root = SkeletonUtils.clone(entry.gltf.scene);
-    root.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const m = obj as THREE.Mesh;
-        m.castShadow = true;
-        m.receiveShadow = true;
-        m.frustumCulled = false;
-        if (tintGuard && m.material && !Array.isArray(m.material)) {
-          const mat = (m.material as THREE.MeshStandardMaterial).clone();
-          mat.color.lerp(new THREE.Color(0x1e4ea8), 0.55); // Security guard dark-blue uniform tint!
-          m.material = mat;
-        }
-      }
+  /** Trả bộ nhớ GPU của mọi thứ dùng chung; bản trên RAM còn nguyên nên bản đồ sau cần gì sẽ tự nạp lại nấy. */
+  public releaseGpu() {
+    for (const t of this.ground.values()) { t.map.dispose(); t.normal.dispose(); }
+    for (const e of this.ready.values()) e.template.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.geometry.dispose();
+      for (const v of Object.values(m.material)) if (v instanceof THREE.Texture) v.dispose();
     });
-
-    if (entry.size.y > 0.1) {
-      const s = 1.78 / entry.size.y;
-      root.scale.multiplyScalar(s);
-      root.updateMatrixWorld(true);
-      const b2 = new THREE.Box3().setFromObject(root);
-      root.position.y -= b2.min.y;
-    }
-
-    const gltfRetargetClips = entry.gltf.animations.length === 0 ? this.getRetargetedGltfClips(root) : {};
-    return { root, animations: entry.gltf.animations || [], gltfRetargetClips };
   }
-
-  public cloneRealisticFish(fishKey: string, targetLengthMeters = 1.0, tintHex?: number): { obj: THREE.Object3D; mixer: THREE.AnimationMixer | null } | null {
-    const url = this.manifest?.fish?.[fishKey] || this.manifest?.fish?.barramundi;
-    if (!url) return null;
-    const entry = this.gltfCache.get(url);
-    if (!entry) return null;
-
-    const clone = entry.hasSkin ? SkeletonUtils.clone(entry.gltf.scene) : entry.gltf.scene.clone(true);
-    const maxAxis = Math.max(entry.size.x, entry.size.y, entry.size.z);
-    const s = maxAxis > 0.001 ? targetLengthMeters / maxAxis : 1;
-    clone.scale.multiplyScalar(s);
-    clone.updateMatrixWorld(true);
-
-    const b2 = new THREE.Box3().setFromObject(clone);
-    const c2 = new THREE.Vector3();
-    b2.getCenter(c2);
-    clone.position.sub(c2);
-
-    const wrapper = new THREE.Group();
-    if (entry.size.x > entry.size.z * 1.15) {
-      clone.rotation.y = Math.PI / 2;
-    } else if (fishKey === 'barramundi') {
-      clone.rotation.y = Math.PI;
-    }
-    wrapper.add(clone);
-
-    // Ensure every fish model has bright wet-scale PBR visibility underwater (never dark/culled!)
-    clone.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh;
-        mesh.frustumCulled = false;
-        mesh.renderOrder = 2;
-        if (mesh.material && !Array.isArray(mesh.material)) {
-          const baseMat = mesh.material as THREE.MeshStandardMaterial;
-          if (tintHex !== undefined && tintHex !== 0xdde6e3) {
-            const mat = baseMat.clone();
-            mat.color.lerp(new THREE.Color(tintHex), 0.35);
-            mat.envMapIntensity = 1.6;
-            mesh.material = mat;
-          } else {
-            baseMat.envMapIntensity = 1.6;
-          }
-        }
-      }
-    });
-
-    let mixer: THREE.AnimationMixer | null = null;
-    if (entry.hasSkin && entry.gltf.animations && entry.gltf.animations.length > 0) {
-      mixer = new THREE.AnimationMixer(clone);
-      const swimClip = entry.gltf.animations.find(a => /swim/i.test(a.name)) || entry.gltf.animations[0];
-      const action = mixer.clipAction(swimClip);
-      action.time = Math.random() * Math.max(0.5, swimClip.duration);
-      action.play();
-    }
-
-    return { obj: wrapper, mixer };
-  }
-
-  public async getHdri(hdriKey: string): Promise<THREE.Texture | null> {
-    if (this.hdriCache.has(hdriKey)) return this.hdriCache.get(hdriKey)!;
-    const url = this.manifest?.hdris?.[hdriKey];
-    if (!url) return null;
-    try {
-      const raw = await this.rgbeLoader.loadAsync(`./${url}`);
-      raw.mapping = THREE.EquirectangularReflectionMapping;
-      const env = this.pmrem.fromEquirectangular(raw).texture;
-      raw.dispose();
-      this.hdriCache.set(hdriKey, env);
-      return env;
-    } catch (e) {
-      console.warn(`[AssetManager] HDRI load failed (${hdriKey}):`, e);
-      return null;
-    }
-  }
-
-  public async getPbrTextures(texKey: string, repeat = 16): Promise<PbrTextureSet | null> {
-    if (this.pbrCache.has(texKey)) return this.pbrCache.get(texKey)!;
-    const entry = this.manifest?.textures?.[texKey];
-    if (!entry) return null;
-
-    const loadTex = async (rel?: string, isSrgb = false): Promise<THREE.Texture | null> => {
-      if (!rel) return null;
-      const tex = await this.texLoader.loadAsync(`./${rel}`);
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(repeat, repeat);
-      if (isSrgb) tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
-      return tex;
-    };
-
-    const set: PbrTextureSet = {
-      map: await loadTex(entry.diffuse, true),
-      normalMap: await loadTex(entry.nor_gl, false),
-      roughnessMap: await loadTex(entry.rough, false)
-    };
-    this.pbrCache.set(texKey, set);
-    return set;
-  }
+  public async texturesReady() { await Promise.all(this.pendingTex); this.pendingTex = []; }
 }

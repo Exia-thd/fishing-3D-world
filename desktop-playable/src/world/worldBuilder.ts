@@ -1,671 +1,727 @@
 import * as THREE from 'three';
-import { BIOME_PROFILES, MapManifestRecord } from '../data/dataLoader';
-import { RealisticAssetManager } from '../assets/assetManager';
+import { MapManifestRecord } from '../data/dataLoader';
+import type { RealisticAssetManager } from '../assets/assetManager';
+import { Atmosphere, SkyMood } from './atmosphere';
+import { analyticHeight, buildTerrain, fbm, GroundSet, HeightField, noise2 } from './terrain';
+import { NO_REFLECT_LAYER, Water, waveAt } from './water';
+import { foliageMaterial, grassTuft, makeRng, makeTree, Placement, PlantDef, Rng, scatter, TreeKind, windUniform } from './plants';
+import { beCa, cargoShip, cauDan, container, denDuong, gheMay, haiDang, karstGeometry, Kit, leu, MatSet, nhaGo, nhaSan, pier, thuyenBuom, xuongBaLa } from './kit';
 
-export interface ClimbableRock {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-  topY: number;
+/** Mặt phẳng đứng được (cầu, sàn, đỉnh đá), có thể xoay. */
+export interface Platform { x: number; z: number; hw: number; hd: number; ry: number; topY: number }
+/** Trụ đứng chắn tầm nhìn; soft = bụi cây, đi xuyên được. */
+export interface Obstacle { x: number; z: number; r: number; y0: number; y1: number; soft?: boolean }
+
+interface BiomeLook {
+  ground: GroundSet; rockAt: number; shoreTop: number; clarityM: number; mood: SkyMood; tint?: number;
+  trees: [TreeKind, number][]; far: TreeKind[]; treeCount: number; bushes: number; grass: number; grassCol: number; reeds: number; reedCol: number;
+  rocks: number; rockKeys: string[]; water: [number, number]; depth: number;
 }
+const G = (top: string, shore: string, bed: string, rock: string, rockTint = 0xffffff, topTint = 0xffffff): GroundSet => ({ top, shore, bed, rock, scale: [3.2, 3, 4, 7], rockTint, topTint });
+
+const LOOK: Record<string, BiomeLook> = {
+  SEAsiaMekong: { ground: G('leafy_grass', 'brown_mud_leaves_01', 'brown_mud_03', 'cliff_side', 0xffffff, 0xb4d880), rockAt: 0.35, shoreTop: 0.55, clarityM: 2.6, depth: 14, mood: { zenith: 0x3a74b4, horizon: 0xc2d2d4, haze: 0.0026 }, tint: 0x4a5c38, trees: [['broad', 2], ['palm', 2], ['bamboo', 3], ['banana', 2]], far: ['broad', 'palm', 'rain'], treeCount: 46, bushes: 40, grass: 5200, grassCol: 0x7f9a3e, reeds: 380, reedCol: 0x8fa04a, rocks: 7, rockKeys: ['boulder_01', 'rock_07'], water: [0.7, 0.16] },
+  AmazonCongo: { ground: G('forest_leaves_02', 'brown_mud_leaves_01', 'brown_mud_03', 'cliff_side', 0xd8c8b0, 0xa4c884), rockAt: 0.35, shoreTop: 0.5, clarityM: 2.2, depth: 18, mood: { zenith: 0x4a7ca8, horizon: 0xc4d0c4, haze: 0.0042 }, tint: 0x4a3f22, trees: [['rain', 4], ['palm', 1], ['banana', 2], ['broad', 2]], far: ['rain', 'broad'], treeCount: 74, bushes: 80, grass: 2600, grassCol: 0x55803a, reeds: 160, reedCol: 0x6f9040, rocks: 4, rockKeys: ['boulder_01', 'rock_moss'], water: [0.55, 0.12] },
+  MangroveEstuary: { ground: G('brown_mud_leaves_01', 'brown_mud_03', 'brown_mud_03', 'cliff_side', 0xffffff, 0xd0d0b8), rockAt: 0.4, shoreTop: 0.8, clarityM: 2.4, depth: 12, mood: { zenith: 0x3f7cba, horizon: 0xc8d6d8, haze: 0.0030 }, tint: 0x4c5a40, trees: [['mangrove', 6], ['palm', 1]], far: ['mangrove', 'broad'], treeCount: 60, bushes: 26, grass: 1500, grassCol: 0x7a8f48, reeds: 220, reedCol: 0x7f9448, rocks: 2, rockKeys: ['boulder_01'], water: [0.75, 0.2] },
+  TropicalCoralReef: { ground: G('leafy_grass', 'coast_sand_01', 'aerial_beach_01', 'marble_cliff_01', 0xb8b8b0, 0xbcd890), rockAt: 0.32, shoreTop: 2.3, clarityM: 13, depth: 22, mood: { zenith: 0x2468bc, horizon: 0xb8d6e0, haze: 0.0019 }, tint: 0x1f8f8c, trees: [['palm', 5], ['broad', 1]], far: ['palm', 'broad'], treeCount: 34, bushes: 34, grass: 1700, grassCol: 0x86a048, reeds: 0, reedCol: 0, rocks: 12, rockKeys: ['boulder_02', 'boulder_04', 'rock_09'], water: [0.85, 0.5] },
+  NorthAmericaTemperate: { ground: G('leafy_grass', 'gravel_ground_01', 'brown_mud_03', 'rock_face_03', 0xb8b4ac, 0xb0d47c), rockAt: 0.34, shoreTop: 0.7, clarityM: 4, depth: 16, mood: { zenith: 0x2f6cb4, horizon: 0xbcd2e0, haze: 0.0018 }, tint: 0x35563f, trees: [['conifer', 4], ['broad', 3], ['birch', 1]], far: ['conifer', 'broad', 'conifer'], treeCount: 66, bushes: 36, grass: 4600, grassCol: 0x7e9446, reeds: 300, reedCol: 0x9a9a55, rocks: 10, rockKeys: ['boulder_01', 'rock_07', 'rock_moss'], water: [0.7, 0.18] },
+  AlpineMountainStream: { ground: G('leafy_grass', 'gravel_ground_01', 'gravel_ground_01', 'rock_face_03', 0xaab0b4, 0x9ccc74), rockAt: 0.3, shoreTop: 0.9, clarityM: 7, depth: 6, mood: { zenith: 0x2360b0, horizon: 0xc4dcec, haze: 0.0016 }, tint: 0x3f7a78, trees: [['conifer', 6], ['birch', 1]], far: ['conifer'], treeCount: 80, bushes: 30, grass: 3800, grassCol: 0x86984a, reeds: 0, reedCol: 0, rocks: 22, rockKeys: ['boulder_01', 'rock_07', 'rock_moss', 'boulder_05'], water: [1.35, 0.7] },
+  EuropeanCarpRiver: { ground: G('leafy_grass', 'brown_mud_leaves_01', 'brown_mud_03', 'cliff_side', 0xffffff, 0xacd078), rockAt: 0.36, shoreTop: 0.55, clarityM: 3.4, depth: 14, mood: { zenith: 0x447cb4, horizon: 0xc8d8de, haze: 0.0024 }, tint: 0x40543a, trees: [['birch', 4], ['willow', 2], ['broad', 3]], far: ['broad', 'birch', 'conifer'], treeCount: 58, bushes: 40, grass: 5400, grassCol: 0x7d9a44, reeds: 460, reedCol: 0xa09a5c, rocks: 5, rockKeys: ['boulder_01', 'rock_07'], water: [0.55, 0.12] },
+  NordicFjord: { ground: G('leafy_grass', 'gravel_ground_01', 'gravel_ground_01', 'cliff_side', 0xa4acb4, 0xa4c47c), rockAt: 0.24, shoreTop: 0.9, clarityM: 8, depth: 30, mood: { zenith: 0x3e6a94, horizon: 0xb4c6d2, haze: 0.0022 }, tint: 0x1f4a58, trees: [['conifer', 3], ['birch', 1]], far: ['conifer'], treeCount: 36, bushes: 26, grass: 3400, grassCol: 0x8a9450, reeds: 0, reedCol: 0, rocks: 18, rockKeys: ['boulder_01', 'rock_09', 'boulder_05'], water: [0.9, 0.45] },
+  ArcticIceTundra: { ground: G('snow_02', 'snow_02', 'gravel_ground_01', 'rock_face_03', 0xb8c4d0), rockAt: 0.36, shoreTop: 0.2, clarityM: 9, depth: 20, mood: { zenith: 0x4678ac, horizon: 0xd2e0ea, haze: 0.0032 }, tint: 0x1f4f62, trees: [['conifer', 1]], far: ['conifer'], treeCount: 22, bushes: 0, grass: 0, grassCol: 0, reeds: 0, reedCol: 0, rocks: 9, rockKeys: ['boulder_01', 'boulder_05'], water: [0.55, 0.4] },
+  SurfAndRock: { ground: G('leafy_grass', 'coast_sand_01', 'aerial_beach_01', 'cliff_side', 0xb0a090, 0xc0d480), rockAt: 0.24, shoreTop: 2.0, clarityM: 6, depth: 18, mood: { zenith: 0x2f72b8, horizon: 0xc2d6de, haze: 0.0024 }, tint: 0x24606a, trees: [['palm', 1], ['broad', 1]], far: ['broad'], treeCount: 16, bushes: 44, grass: 3600, grassCol: 0x9a9a50, reeds: 0, reedCol: 0, rocks: 30, rockKeys: ['boulder_02', 'boulder_04', 'boulder_05', 'rock_09'], water: [1.3, 1.6] },
+  OffshorePelagic: { ground: G('gravel_ground_01', 'gravel_ground_01', 'gravel_ground_01', 'rock_face_03'), rockAt: 0.9, shoreTop: 1, clarityM: 16, depth: 30, mood: { zenith: 0x1c5cb0, horizon: 0xb0cfe2, haze: 0.0014 }, tint: 0x0c3a66, trees: [], far: [], treeCount: 0, bushes: 0, grass: 0, grassCol: 0, reeds: 0, reedCol: 0, rocks: 0, rockKeys: [], water: [1.1, 1.1] },
+  UrbanHarbor: { ground: G('concrete_floor_worn_001', 'concrete_floor_worn_001', 'brown_mud_03', 'concrete_floor_worn_001'), rockAt: 0.9, shoreTop: 0.6, clarityM: 3.2, depth: 15, mood: { zenith: 0x4c7298, horizon: 0xbcc8cc, haze: 0.0036 }, tint: 0x2f4a4a, trees: [], far: [], treeCount: 0, bushes: 0, grass: 0, grassCol: 0, reeds: 0, reedCol: 0, rocks: 0, rockKeys: [], water: [0.7, 0.4] }
+};
+
+const SMALL = ['crate', 'plastic_crate', 'bucket', 'fishing_supplies'];
+const LAMPS = 4;
 
 export class WorldSceneBuilder {
   public worldGroup = new THREE.Group();
-  public waterUniforms: {
-    uTime: { value: number };
-    uWaveAmp: { value: number };
-    uCurrentXZ: { value: THREE.Vector2 };
-    uPolarized: { value: number };
-    uShallowColor: { value: THREE.Color };
-    uDeepColor: { value: THREE.Color };
-    uSkyColor: { value: THREE.Color };
-    uSunDir: { value: THREE.Vector3 };
-  };
-  public climbableRocks: ClimbableRock[] = [];
+  public atmosphere: Atmosphere;
+  public water: Water;
+  public platforms: Platform[] = [];
+  public obstacles: Obstacle[] = [];
   public submergedSnags: THREE.Vector3[] = [];
   public patrolWaypoints: THREE.Vector3[][] = [];
   public spawnPoint = new THREE.Vector3(0, 1.5, -5.5);
+  public walkBounds = { minX: -60, maxX: 60, minZ: -38, maxZ: 40 };
+  public look: BiomeLook = LOOK.SEAsiaMekong;
+  public biomeId = 'SEAsiaMekong';
 
-  private currentBiomeId = 'SEAsiaMekong';
-  private mapSeed = 101;
-  private maxDepthM = 14;
-  private splashes: { mesh: THREE.Mesh; age: number; maxAge: number }[] = [];
-  private dockedBoat: THREE.Object3D | null = null;
-  private dockedBoatBaseY = -0.25;
+  private field = new HeightField((x, z) => analyticHeight('SEAsiaMekong', x, z, 1, 14));
+  private seed = 1;
+  private token = 0;
+  private floats: { o: THREE.Object3D; y: number; k: number; ph: number }[] = [];
+  private rings: { m: THREE.Mesh; age: number; life: number; grow: number; op: number }[] = [];
+  private drops!: THREE.Points;
+  private dropVel: THREE.Vector3[] = [];
+  private dropNext = 0;
+  private ringGeo = new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2);
+  private mats: MatSet;
+  private glow: THREE.MeshStandardMaterial;
+  private lamps: THREE.PointLight[] = [];
+  private lampPower: number[] = [];
+  private treeCache = new Map<string, PlantDef>();
+  private barkMat: THREE.MeshStandardMaterial;
+  private leafMats = new Map<string, THREE.Material>();
+  private beam: THREE.Mesh | null = null;
+  private time = 0;
 
-  constructor(private scene: THREE.Scene, private assets: RealisticAssetManager) {
-    this.scene.add(this.worldGroup);
-    this.waterUniforms = {
-      uTime: { value: 0 },
-      uWaveAmp: { value: 0.14 },
-      uCurrentXZ: { value: new THREE.Vector2(0.4, 0.1) },
-      uPolarized: { value: 0 },
-      uShallowColor: { value: new THREE.Color(0x286f6a) },
-      uDeepColor: { value: new THREE.Color(0x072336) },
-      uSkyColor: { value: new THREE.Color(0x9ed3f0) },
-      uSunDir: { value: new THREE.Vector3(0.4, 0.78, 0.35).normalize() }
+  constructor(private scene: THREE.Scene, private assets: RealisticAssetManager, renderer: THREE.WebGLRenderer) {
+    this.atmosphere = new Atmosphere(scene, renderer);
+    this.water = new Water(scene);
+    scene.add(this.worldGroup);
+    const T = (n: string, o: THREE.MeshStandardMaterialParameters = {}) => { const t = assets.groundTexture(n); return new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, vertexColors: true, roughness: 0.88, ...o }); };
+    const V = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ vertexColors: true, ...o });
+    this.glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, emissive: 0xffc070, emissiveIntensity: 0 });
+    this.barkMat = T('bark_brown_02');
+    this.mats = {
+      planks: T('weathered_brown_planks', { side: THREE.DoubleSide }), bark: this.barkMat, thatch: T('thatch_roof_angled', { roughness: 1 }), iron: T('corrugated_iron_02', { roughness: 0.7, metalness: 0.15 }),
+      concrete: T('concrete_floor_worn_001'), rock: T('cliff_side'), karst: T('marble_cliff_01', { roughness: 0.95 }), plain: V({ roughness: 0.62, side: THREE.DoubleSide }), metal: V({ roughness: 0.45, metalness: 0.7 }),
+      glass: V({ roughness: 0.08, metalness: 0.2, envMapIntensity: 1.6 }), glow: this.glow, net: V({ roughness: 1, side: THREE.DoubleSide })
     };
+    for (let i = 0; i < LAMPS; i++) { const l = new THREE.PointLight(0xffb868, 0, 24, 1.7); this.lamps.push(l); scene.add(l); }
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(260 * 3).fill(-50), 3));
+    this.drops = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe8f4f8, size: 0.055, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.drops.frustumCulled = false;
+    this.drops.layers.set(NO_REFLECT_LAYER);
+    this.dropVel = Array.from({ length: 260 }, () => new THREE.Vector3());
+    scene.add(this.drops);
   }
 
-  /**
-   * 12 DISTINCT BIOME TOPOGRAPHIES so every biome looks & plays completely differently!
-   */
-  public sampleTerrainHeight = (x: number, z: number): number => {
-    const s = this.mapSeed * 0.017;
+  // ───── Tra cứu ─────
+  public sampleTerrainHeight = (x: number, z: number): number => this.field.sample(x, z);
 
-    // 1. Offshore Pelagic: Deep ocean everywhere (player stands on big offshore platform/trawler!)
-    if (this.currentBiomeId === 'OffshorePelagic') {
-      return -22 - Math.sin(x * 0.05 + s) * 2.0;
+  private platformAt(x: number, z: number): number {
+    let top = -Infinity;
+    for (const p of this.platforms) {
+      const dx = x - p.x, dz = z - p.z, c = Math.cos(p.ry), s = Math.sin(p.ry);
+      if (Math.abs(dx * c - dz * s) <= p.hw && Math.abs(dx * s + dz * c) <= p.hd) top = Math.max(top, p.topY);
     }
+    return top;
+  }
+  public sampleSurfaceWithRocks(x: number, z: number): number { return Math.max(this.field.sample(x, z), this.platformAt(x, z)); }
 
-    // 2. Alpine Mountain Stream / Gorge: Narrow winding canyon with high steep rock walls on left & right!
-    if (this.currentBiomeId === 'AlpineMountainStream') {
-      const riverCenter = Math.sin(z * 0.06 + s) * 8.0;
-      const distFromRiver = Math.abs(x - riverCenter);
-      if (z < -1) {
-        // Entry rocky bank behind player
-        return Math.min(24, (-z) * 0.32 + Math.max(0, distFromRiver - 12) * 0.55);
-      }
-      if (distFromRiver < 16) {
-        return -(1.0 + (1.0 - distFromRiver / 16) * 6.5);
-      }
-      return Math.min(28, (distFromRiver - 16) * 0.68 + Math.sin(z * 0.14) * 1.4);
+  public blocked(x: number, z: number, y: number): boolean {
+    for (const o of this.obstacles) if (!o.soft && o.y1 > y + 2 && o.y0 < y + 1.6) { const dx = x - o.x, dz = z - o.z, r = o.r + 0.26; if (dx * dx + dz * dz < r * r) return true; }
+    return false;
+  }
+  public coverAt(x: number, z: number): number {
+    let c = 0;
+    for (const o of this.obstacles) { const d = Math.hypot(x - o.x, z - o.z) - o.r; if (d < 1.3) c = Math.max(c, 1 - Math.max(0, d) / 1.3); }
+    return c;
+  }
+  private hitObstacle(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number | null {
+    const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+    let best: number | null = null;
+    if (L2 < 0.01) return null;
+    for (const o of this.obstacles) {
+      const t = ((o.x - ax) * dx + (o.z - az) * dz) / L2;
+      if (t <= 0.02 || t >= 0.98) continue;
+      const px = ax + dx * t - o.x, pz = az + dz * t - o.z;
+      if (px * px + pz * pz > o.r * o.r) continue;
+      const y = ay + (by - ay) * t;
+      if (y > o.y0 && y < o.y1 && (best === null || t < best)) best = t;
     }
-
-    // 3. Surf & Rock Headland: Jutting rocky peninsula extending out into ocean on 3 sides!
-    if (this.currentBiomeId === 'SurfAndRock') {
-      const peninsula = Math.exp(-Math.pow(x / 18, 2)) * 18 - z;
-      if (peninsula > 0) {
-        return Math.min(12, peninsula * 0.28 + Math.sin(x * 0.15 + z * 0.15) * 0.5);
-      }
-      return -Math.min(18, (-peninsula) * 0.35 + 1.0);
+    return best;
+  }
+  public lineOfSight(from: THREE.Vector3, to: THREE.Vector3, targetH: number): boolean {
+    const ay = from.y + 1.62, by = to.y + targetH;
+    if (this.hitObstacle(from.x, ay, from.z, to.x, by, to.z) !== null) return false;
+    for (let i = 1; i < 10; i++) { const t = i / 10; if (this.sampleSurfaceWithRocks(from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t) > ay + (by - ay) * t) return false; }
+    return true;
+  }
+  /** Khoảng cách tới vật chắn đầu tiên ở tầm ngực, null nếu thoáng. */
+  public firstOccluder(a: THREE.Vector3, b: THREE.Vector3): number | null {
+    const t = this.hitObstacle(a.x, a.y + 1.1, a.z, b.x, a.y + 1.1, b.z);
+    return t === null ? null : t * Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  public cameraClearance(pivot: THREE.Vector3, dir: THREE.Vector3, max: number): number {
+    for (let d = 0.35; d <= max; d += 0.15) {
+      const x = pivot.x + dir.x * d, y = pivot.y + dir.y * d, z = pivot.z + dir.z * d;
+      const top = this.platformAt(x, z);
+      if (this.field.sample(x, z) > y - 0.2 || (top > y - 0.15 && top - y < 1.2)) return Math.max(0.5, d - 0.25);
+      for (const o of this.obstacles) if (!o.soft && y > o.y0 && y < o.y1 + 0.1) { const dx = x - o.x, dz = z - o.z, r = o.r + 0.18; if (dx * dx + dz * dz < r * r) return Math.max(0.5, d - 0.25); }
     }
-
-    // 4. Urban Harbor: Flat concrete quay wall at z <= 1, sudden deep harbor basin drop at z > 1!
-    if (this.currentBiomeId === 'UrbanHarbor') {
-      if (z <= 1.2) return 1.5;
-      return -Math.min(14, 3.5 + (z - 1.2) * 0.25);
-    }
-
-    // 5. Arctic Ice Tundra: Wide snow banks + flat frozen lake bed
-    if (this.currentBiomeId === 'ArcticIceTundra') {
-      if (z < -4) return Math.min(16, (-4 - z) * 0.28 + Math.sin(x * 0.08) * 1.2);
-      return -Math.min(18, 2.5 + (z + 4) * 0.25);
-    }
-
-    // 6. Nordic Fjord: Dramatic steep canyon walls on left & right plunging into deep navy fjord!
-    if (this.currentBiomeId === 'NordicFjord') {
-      const sideCliff = Math.max(0, Math.abs(x) - 24) * 0.82;
-      const shoreZ = Math.sin(x * 0.04 + s) * 3.5;
-      const dW = z - shoreZ;
-      if (dW < 0) return Math.min(34, -dW * 0.35 + sideCliff);
-      return Math.max(-24, sideCliff - dW * 0.55 - 1.5);
-    }
-
-    // 7. Tropical Coral Reef (Vịnh Hạ Long / Phú Quốc): Curved sandy beach bay + shallow turquoise reef shelf!
-    if (this.currentBiomeId === 'TropicalCoralReef') {
-      const bayCurve = Math.pow(x / 46, 2) * 14 - 2;
-      const dW = z - bayCurve;
-      if (dW < 0) return Math.min(18, -dW * 0.26 + Math.sin(x * 0.09) * 0.8);
-      return -Math.min(20, dW * 0.22 + 0.6);
-    }
-
-    // 8. Default Delta / Rainforest / Estuary / Temperate / Carp Lake with curved natural shore
-    const shoreZ = Math.sin(x * 0.055 + s) * 5.2 + Math.cos(x * 0.11 - s) * 2.4;
-    const distIntoWater = z - shoreZ;
-    const macro = Math.sin(x * 0.04 + s) * Math.cos(z * 0.04 - s) * 2.1;
-    const detail = Math.sin(x * 0.17 + z * 0.13) * 0.32;
-
-    if (distIntoWater < 0) {
-      return Math.min(20, -distIntoWater * 0.24) + macro * 0.45 + detail;
-    }
-    const shelf = Math.min(1, distIntoWater / 12) * 1.4;
-    const drop = Math.min(1, Math.max(0, distIntoWater - 10) / 38) * (this.maxDepthM - 1.4);
-    return -(shelf + drop + Math.abs(Math.sin(x * 0.06 + s) * Math.sin(z * 0.05)) * 1.5);
-  };
-
-  public sampleSurfaceWithRocks(x: number, z: number): number {
-    let h = this.sampleTerrainHeight(x, z);
-    for (const r of this.climbableRocks) {
-      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
-        h = Math.max(h, r.topY);
-      }
-    }
-    return h;
+    return max;
+  }
+  public waveHeight(x: number, z: number) { return waveAt(x, z, this.water.time, this.water.amp); }
+  public surfaceNameAt(x: number, z: number): string {
+    if (this.platformAt(x, z) > this.field.sample(x, z)) return this.biomeId === 'ArcticIceTundra' ? 'Mặt băng' : this.biomeId === 'UrbanHarbor' ? 'Bê tông' : 'Sàn gỗ / đá';
+    const y = this.field.sample(x, z), top = y > this.look.shoreTop;
+    const t = top ? this.look.ground.top : this.look.ground.shore;
+    return /sand|beach/.test(t) ? 'Bãi cát' : /mud/.test(t) ? 'Bùn ven bờ' : /snow/.test(t) ? 'Tuyết' : /gravel/.test(t) ? 'Bờ sỏi' : /concrete/.test(t) ? 'Bê tông' : /leaves/.test(t) ? 'Lá mục' : 'Bờ cỏ';
   }
 
-  public spawnSplash(pos: THREE.Vector3, scale = 1.0) {
-    const geo = new THREE.RingGeometry(0.18, 0.44, 24);
-    geo.rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({ color: 0xf0fcff, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(pos.x, 0.09, pos.z);
-    mesh.scale.setScalar(scale);
-    this.worldGroup.add(mesh);
-    this.splashes.push({ mesh, age: 0, maxAge: 1.25 });
+  // ───── Hiệu ứng mặt nước ─────
+  private ring(x: number, z: number, r0: number, life: number, grow: number, op: number) {
+    if (this.rings.length > 40) return;
+    const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: 0xe6f2f4, transparent: true, opacity: op, depthWrite: false }));
+    m.position.set(x, 0.035, z);
+    m.scale.setScalar(r0);
+    m.renderOrder = 11;
+    m.layers.set(NO_REFLECT_LAYER);
+    this.scene.add(m);
+    this.rings.push({ m, age: 0, life, grow, op });
   }
-
-  public tick(dt: number, elapsedSec: number, windMag: number, currentXZ: THREE.Vector2, polarized: boolean, sunDir: THREE.Vector3) {
-    this.waterUniforms.uTime.value = elapsedSec;
-    this.waterUniforms.uWaveAmp.value = this.currentBiomeId === 'ArcticIceTundra' ? 0.02 : Math.max(0.06, Math.min(0.40, 0.06 + windMag * 0.022));
-    this.waterUniforms.uCurrentXZ.value.copy(currentXZ);
-    this.waterUniforms.uPolarized.value = polarized ? 1.0 : 0.0;
-    this.waterUniforms.uSunDir.value.copy(sunDir).normalize();
-
-    if (this.dockedBoat) {
-      this.dockedBoat.position.y = this.dockedBoatBaseY + Math.sin(elapsedSec * 1.6) * 0.07;
-      this.dockedBoat.rotation.z = Math.sin(elapsedSec * 1.2) * 0.03;
-    }
-
-    for (let i = this.splashes.length - 1; i >= 0; i--) {
-      const sp = this.splashes[i];
-      sp.age += dt;
-      const t = sp.age / sp.maxAge;
-      sp.mesh.scale.addScalar(dt * 4.8);
-      (sp.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - t) * 0.92);
-      if (sp.age >= sp.maxAge) {
-        this.worldGroup.remove(sp.mesh);
-        sp.mesh.geometry.dispose();
-        (sp.mesh.material as THREE.Material).dispose();
-        this.splashes.splice(i, 1);
-      }
+  public spawnRipple(pos: THREE.Vector3, size: number) { this.ring(pos.x, pos.z, size * 0.25, 2.2, size * 0.75, 0.34); this.ring(pos.x, pos.z, size * 0.08, 2.6, size * 0.5, 0.24); }
+  public spawnSplash(pos: THREE.Vector3, scale = 1) {
+    this.ring(pos.x, pos.z, 0.18 * scale, 1.6, 1.9 * scale, 0.6);
+    this.ring(pos.x, pos.z, 0.06 * scale, 2.1, 1.25 * scale, 0.45);
+    const p = this.drops.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < Math.min(60, 26 * scale); i++) {
+      const k = this.dropNext++ % 260, a = Math.random() * 6.28, s = Math.random() * 1.5 * scale;
+      p.setXYZ(k, pos.x + Math.cos(a) * 0.1, 0.05, pos.z + Math.sin(a) * 0.1);
+      this.dropVel[k].set(Math.cos(a) * s, (1.4 + Math.random() * 2.4) * Math.sqrt(scale), Math.sin(a) * s);
     }
   }
 
-  private freezeStatic(obj: THREE.Object3D) {
-    obj.updateMatrixWorld(true);
-    obj.traverse((o) => { o.matrixAutoUpdate = false; });
+  public tick(dt: number, elapsed: number, wind: number, current: THREE.Vector2, polarized: boolean, env: { timeOfDay: number; sunElevationDeg: number; cloudCover01: number }, focus: THREE.Vector3) {
+    this.time = elapsed;
+    const open = this.biomeId === 'OffshorePelagic' || this.biomeId === 'SurfAndRock';
+    const amp = this.biomeId === 'ArcticIceTundra' ? 0.02 : THREE.MathUtils.clamp((open ? 0.11 : 0.022) + wind * (open ? 0.016 : 0.0075), 0.02, 0.34);
+    this.water.update(elapsed, amp, current, polarized, dt);
+    this.atmosphere.update(elapsed, env.timeOfDay, env.sunElevationDeg, env.cloudCover01, focus);
+    windUniform.value.set(elapsed, 0.35 + wind * 0.13);
+    const n = this.atmosphere.night01;
+    this.glow.emissiveIntensity = n * 2.6;
+    this.lamps.forEach((l, i) => (l.intensity = (this.lampPower[i] ?? 0) * n));
+    if (this.beam) { this.beam.rotation.y = elapsed * 0.7; (this.beam.material as THREE.MeshBasicMaterial).opacity = 0.1 * n; this.beam.visible = n > 0.02; }
+
+    for (const f of this.floats) {
+      f.o.position.y = f.y + this.waveHeight(f.o.position.x, f.o.position.z) * f.k + Math.sin(elapsed * 1.1 + f.ph) * 0.012;
+      f.o.rotation.z = Math.sin(elapsed * 0.9 + f.ph) * 0.018 * f.k;
+      f.o.rotation.x = Math.sin(elapsed * 0.7 + f.ph * 2) * 0.012 * f.k;
+    }
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.age += dt;
+      r.m.scale.addScalar(dt * r.grow);
+      (r.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - r.age / r.life) * r.op;
+      if (r.age >= r.life) { this.scene.remove(r.m); (r.m.material as THREE.Material).dispose(); this.rings.splice(i, 1); }
+    }
+    const p = this.drops.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < 260; i++) if (p.getY(i) > -1) { const v = this.dropVel[i]; v.y -= 9.8 * dt; const y = p.getY(i) + v.y * dt; p.setXYZ(i, p.getX(i) + v.x * dt, y < 0 ? -50 : y, p.getZ(i) + v.z * dt); }
+    p.needsUpdate = true;
   }
 
-  public async buildForMap(map: MapManifestRecord) {
-    // Preload HDRI & PBR textures BEFORE clearing the previous world so map switches swap in 1 crisp frame!
-    const hdriKey = this.pickHdriKey(map.biomeId);
-    const useBeachTex = map.biomeId === 'TropicalCoralReef' || map.biomeId === 'SurfAndRock' || map.biomeId === 'MangroveEstuary';
-    const [envTex, terrainPbr, woodPbr] = await Promise.all([
-      this.assets.getHdri(hdriKey),
-      this.assets.getPbrTextures(useBeachTex ? 'shore_pebbles' : 'grass_rock', 26),
-      this.assets.getPbrTextures('pier_wood', 4)
+  // ───── Dựng bản đồ ─────
+  private clearWorld() {
+    for (const r of this.rings) { this.scene.remove(r.m); (r.m.material as THREE.Material).dispose(); }
+    this.rings = [];
+    this.worldGroup.traverse(o => {
+      const m = o as THREE.Mesh;
+      if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
+      if (o.userData.own && m.isMesh) { m.geometry.dispose(); if (o.userData.ownMat) (m.material as THREE.Material).dispose(); }
+    });
+    this.worldGroup.clear();
+    this.assets.releaseGpu();
+    this.platforms = []; this.obstacles = []; this.submergedSnags = []; this.patrolWaypoints = []; this.floats = []; this.lampPower = []; this.beam = null;
+  }
+
+  /** Trả về false nếu trong lúc nạp đã có bản đồ khác được yêu cầu. */
+  public async buildForMap(map: MapManifestRecord): Promise<boolean> {
+    const token = ++this.token, look = LOOK[map.biomeId] ?? LOOK.SEAsiaMekong;
+    const coral = map.biomeId === 'TropicalCoralReef';
+    [look.ground.top, look.ground.shore, look.ground.bed, look.ground.rock].forEach(t => this.assets.groundTexture(t));
+    await Promise.all([
+      this.assets.ensureProps([...look.rockKeys, ...SMALL, 'stump', 'dead_trunk', 'dead_trunk_02', ...(coral ? ['coral_reef'] : []), ...(['OffshorePelagic', 'UrbanHarbor', 'SurfAndRock'].includes(map.biomeId) ? ['lifebuoy', 'buoy', 'drum'] : [])]),
+      this.assets.texturesReady()
     ]);
+    if (token !== this.token) return false;
 
-    while (this.worldGroup.children.length > 0) {
-      this.worldGroup.remove(this.worldGroup.children[0]);
-    }
-    this.climbableRocks = [];
-    this.submergedSnags = [];
-    this.patrolWaypoints = [];
-    this.splashes = [];
-    this.dockedBoat = null;
-    this.currentBiomeId = map.biomeId;
+    this.clearWorld();
+    this.look = look;
+    this.biomeId = map.biomeId;
+    let h = 0;
+    for (const c of map.mapId) h = (h * 31 + c.charCodeAt(0)) | 0;
+    this.seed = Math.abs(h) % 997;
+    this.field = new HeightField((x, z) => analyticHeight(this.biomeId, x, z, this.seed, look.depth));
+    const rng = makeRng(this.seed + 11);
 
-    let hash = 0;
-    for (let i = 0; i < map.mapId.length; i++) hash = (hash * 31 + map.mapId.charCodeAt(i)) | 0;
-    this.mapSeed = Math.abs(hash) % 9973;
+    const tint = new THREE.Color(look.tint ?? map.waterTintHex).lerp(new THREE.Color(map.waterTintHex), 0.25);
+    this.atmosphere.setBiome(look.mood, tint, look.clarityM);
+    this.water.setStyle(look.water[0], look.water[1]);
+    this.water.setDepth(this.field.data, this.field.w, this.field.h, this.field.x0 - 0.5, this.field.z0 - 0.5, this.field.w, this.field.h);
 
-    const biome = BIOME_PROFILES[map.biomeId] ?? BIOME_PROFILES.SEAsiaMekong;
-    this.maxDepthM = biome.maxDepthM;
-
-    // 1. HDRI Skybox & IBL per Biome
-    if (envTex) {
-      this.scene.environment = envTex;
-      this.scene.background = envTex;
-      this.scene.backgroundBlurriness = 0.025;
-      this.scene.backgroundIntensity = 1.05;
-    } else {
-      this.scene.background = new THREE.Color(biome.skyHorizonHex);
-    }
-    this.scene.fog = new THREE.FogExp2(biome.skyHorizonHex, 0.0034);
-
-    const tint = new THREE.Color(map.waterTintHex);
-    this.waterUniforms.uShallowColor.value.copy(tint).multiplyScalar(1.3);
-    this.waterUniforms.uDeepColor.value.copy(tint).multiplyScalar(0.32);
-    this.waterUniforms.uSkyColor.value.setHex(biome.skyHorizonHex);
-
-    // 2. Sculpted PBR Terrain
-
-    const tGeo = new THREE.PlaneGeometry(240, 240, 76, 76);
-    tGeo.rotateX(-Math.PI / 2);
-    tGeo.translate(0, 0, 28);
-    const pos = tGeo.attributes.position;
-    const cols = new Float32Array(pos.count * 3);
-    const dryTint = map.biomeId === 'ArcticIceTundra'
-      ? new THREE.Color(0xeef5fc)
-      : map.biomeId === 'UrbanHarbor'
-        ? new THREE.Color(0x888d94)
-        : new THREE.Color(0xffffff).lerp(new THREE.Color(biome.bankHex), 0.42);
-    const wetSand = map.biomeId === 'ArcticIceTundra' ? new THREE.Color(0xd2e6f5) : new THREE.Color(0xcab992);
-    const deepBed = new THREE.Color(0x283836);
-    const tmpCol = new THREE.Color();
-
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const y = this.sampleTerrainHeight(x, z);
-      pos.setY(i, y);
-      if (y < -1.2) tmpCol.copy(deepBed);
-      else if (y < 0.85) tmpCol.copy(wetSand).lerp(dryTint, (y + 1.2) / 2.05);
-      else tmpCol.copy(dryTint);
-      cols[i * 3] = tmpCol.r;
-      cols[i * 3 + 1] = tmpCol.g;
-      cols[i * 3 + 2] = tmpCol.b;
-    }
-    tGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    tGeo.computeVertexNormals();
-
-    const terrain = new THREE.Mesh(
-      tGeo,
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        map: map.biomeId === 'UrbanHarbor' ? null : (terrainPbr?.map ?? null),
-        normalMap: map.biomeId === 'UrbanHarbor' ? null : (terrainPbr?.normalMap ?? null),
-        normalScale: new THREE.Vector2(1.1, 1.1),
-        roughness: 0.9,
-        metalness: 0.02
-      })
-    );
-    terrain.receiveShadow = true;
+    const terrain = buildTerrain(this.field, look.ground, n => this.assets.groundTexture(n), { rockAt: look.rockAt, shoreTop: look.shoreTop });
+    terrain.userData.own = terrain.userData.ownMat = true;
     this.worldGroup.add(terrain);
-    this.freezeStatic(terrain);
 
-    // 3. Clear-Shallow Photorealistic Water Surface (so player CAN SEE fish near surface!)
-    const wGeo = new THREE.PlaneGeometry(260, 240, 64, 64);
-    wGeo.rotateX(-Math.PI / 2);
-    wGeo.translate(0, 0, 60);
-    const wMat = new THREE.ShaderMaterial({
-      uniforms: this.waterUniforms,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      vertexShader: `
-        uniform float uTime;
-        uniform float uWaveAmp;
-        uniform vec2 uCurrentXZ;
-        varying vec3 vWorldPos;
-        varying vec3 vNormalW;
-        varying float vWaveH;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          float t = uTime * 1.35;
-          float w1 = sin(wp.x * 0.16 + wp.z * 0.13 + t * 1.1) * uWaveAmp;
-          float w2 = sin(wp.x * 0.42 - wp.z * 0.35 + t * 1.85) * (uWaveAmp * 0.42);
-          float w3 = sin((wp.x + uCurrentXZ.x * uTime) * 1.35 + (wp.z + uCurrentXZ.y * uTime) * 1.15 + t * 3.0) * (uWaveAmp * 0.16);
-          float h = w1 + w2 + w3;
-          wp.y += h;
-          float dx = cos(wp.x * 0.16 + wp.z * 0.13 + t * 1.1) * 0.16 * uWaveAmp + cos(wp.x * 0.42 - wp.z * 0.35 + t * 1.85) * 0.42 * (uWaveAmp * 0.42);
-          float dz = cos(wp.x * 0.16 + wp.z * 0.13 + t * 1.1) * 0.13 * uWaveAmp - cos(wp.x * 0.42 - wp.z * 0.35 + t * 1.85) * 0.35 * (uWaveAmp * 0.42);
-          vWorldPos = wp.xyz;
-          vNormalW = normalize(vec3(-dx, 1.0, -dz));
-          vWaveH = h;
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uShallowColor;
-        uniform vec3 uDeepColor;
-        uniform vec3 uSkyColor;
-        uniform vec3 uSunDir;
-        uniform float uWaveAmp;
-        uniform float uPolarized;
-        uniform float uTime;
-        varying vec3 vWorldPos;
-        varying vec3 vNormalW;
-        varying float vWaveH;
-        void main() {
-          vec3 V = normalize(cameraPosition - vWorldPos);
-          float r1 = sin(vWorldPos.x * 5.2 + uTime * 2.6) * cos(vWorldPos.z * 4.8 - uTime * 2.1);
-          float r2 = sin(vWorldPos.x * 9.5 - vWorldPos.z * 8.2 + uTime * 3.4);
-          vec3 N = normalize(vNormalW + vec3(r1 * 0.04, 0.0, r2 * 0.04));
-
-          float fresnel = pow(1.0 - max(dot(V, N), 0.0), 3.6) * mix(0.85, 0.18, uPolarized);
-          float depthMix = clamp((vWorldPos.z - 2.0) / 48.0, 0.0, 1.0);
-          vec3 waterBody = mix(uShallowColor, uDeepColor, depthMix);
-
-          float caustics = pow(max(0.0, sin(vWorldPos.x * 1.9 + uTime * 1.7) * sin(vWorldPos.z * 2.1 - uTime * 1.5)), 4.0);
-          waterBody += vec3(0.20, 0.32, 0.30) * caustics * (1.0 - depthMix) * 0.6;
-
-          vec3 H = normalize(uSunDir + V);
-          float sunSpec = pow(max(dot(N, H), 0.0), 160.0) * mix(1.3, 0.18, uPolarized);
-          float shoreFoam = (1.0 - smoothstep(-1.5, 4.0, vWorldPos.z)) * (0.45 + 0.55 * sin(vWorldPos.x * 1.4 + uTime * 2.0));
-          float crestFoam = smoothstep(uWaveAmp * 0.78, uWaveAmp * 1.38, vWaveH) * 0.5;
-          float foam = clamp(shoreFoam * 0.35 + crestFoam, 0.0, 0.8);
-
-          vec3 col = mix(waterBody, uSkyColor * 0.92, fresnel * 0.68);
-          col += vec3(1.0, 0.96, 0.86) * sunSpec;
-          col = mix(col, vec3(0.92, 0.97, 1.0), foam * 0.6);
-
-          // Crystal clear shallows (0.38 alpha) so real 3D fish & coral reefs underneath pop clearly!
-          float alpha = mix(0.38, 0.72, depthMix) * mix(1.0, 0.55, uPolarized);
-          gl_FragColor = vec4(col, alpha);
-        }
-      `
-    });
-    const waterMesh = new THREE.Mesh(wGeo, wMat);
-    waterMesh.renderOrder = 10; // Render transparent water AFTER opaque underwater 3D fish & coral!
-    this.worldGroup.add(waterMesh);
-    this.freezeStatic(waterMesh);
-
-    let seed = this.mapSeed + 23;
-    const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-
-    // 4. BIOME-SPECIFIC SIGNATURE LANDMARKS (so EVERY biome feels instantly unique!)
-    this.buildBiomeSignatureLandmarks(map, rand, woodPbr);
-
-    // 5. Climbable Boulders (except OffshorePelagic & UrbanHarbor quay)
-    if (map.biomeId !== 'OffshorePelagic' && map.biomeId !== 'UrbanHarbor') {
-      const rockKeys = ['boulder', 'moss_rock'];
-      const rockCount = Math.round(10 * biome.rockDensity) + 4;
-      for (let i = 0; i < rockCount; i++) {
-        const rx = (rand() - 0.5) * 86;
-        const rz = -9 + rand() * 14;
-        // Keep central spawn shoreline & forward dodge-roll corridor completely open!
-        if (Math.abs(rx) < 6.0 && rz > -10 && rz < 4) continue;
-        if (rx > 6 && rx < 16 && rz > -5 && rz < 14) continue;
-        const ry = this.sampleTerrainHeight(rx, rz);
-        if (ry < -0.5) continue;
-        const targetH = 1.25 + rand() * 1.3;
-        const res = this.assets.cloneProp(rockKeys[i % rockKeys.length], targetH, true);
-        if (res) {
-          res.obj.position.set(rx, ry - 0.2, rz);
-          res.obj.rotation.y = rand() * Math.PI * 2;
-          this.worldGroup.add(res.obj);
-          this.freezeStatic(res.obj);
-          this.climbableRocks.push({
-            minX: rx - res.halfW * 0.85, maxX: rx + res.halfW * 0.85,
-            minZ: rz - res.halfD * 0.85, maxZ: rz + res.halfD * 0.85,
-            topY: ry - 0.2 + res.height * 0.88
-          });
-        }
-      }
-    }
-
-    // 6. Submerged Snags OR Coral Reefs
-    const isCoralBiome = map.biomeId === 'TropicalCoralReef' || map.biomeId === 'SurfAndRock';
-    for (let i = 0; i < 10; i++) {
-      const sx = (rand() - 0.5) * 78;
-      const sz = 14 + rand() * 48;
-      const bedY = this.sampleTerrainHeight(sx, sz);
-      this.submergedSnags.push(new THREE.Vector3(sx, bedY + 0.65, sz));
-      const propKey = isCoralBiome ? 'coral_reef' : (i % 2 === 0 ? 'dead_log' : 'boulder');
-      const res = this.assets.cloneProp(propKey, isCoralBiome ? 2.8 : 2.2, false);
-      if (res) {
-        res.obj.position.set(sx, bedY - 0.15, sz);
-        res.obj.rotation.set(isCoralBiome ? 0 : 0.15, rand() * Math.PI * 2, 0);
-        this.worldGroup.add(res.obj);
-        this.freezeStatic(res.obj);
-      }
-    }
-
-    // 7. Biome-Specific Trees & Shrubs (cover spots to hide from patrolling Security Guards!)
-    if (biome.treeDensity > 0 && map.biomeId !== 'OffshorePelagic') {
-      const isTropical = map.biomeId === 'TropicalCoralReef' || map.biomeId === 'MangroveEstuary' || map.biomeId === 'SEAsiaMekong' || map.biomeId === 'AmazonCongo';
-      const treeKeys = isTropical ? ['tropical_tree', 'bank_tree', 'pine_tree'] : ['bank_tree', 'pine_tree'];
-      const treeCount = Math.round(18 * biome.treeDensity) + 8;
-
-      for (let i = 0; i < treeCount; i++) {
-        let tx: number, tz: number;
-        if (i < 10) {
-          const side = i % 2 === 0 ? -1 : 1;
-          tx = side * (18 + rand() * 36);
-          tz = -12 + rand() * 14;
-        } else {
-          tx = (rand() - 0.5) * 130;
-          tz = -11 - rand() * 38;
-        }
-        const ty = this.sampleTerrainHeight(tx, tz);
-        if (ty < 0.25) continue;
-        const res = this.assets.cloneProp(treeKeys[i % treeKeys.length], 6.5 + rand() * 5.0, i < 12);
-        if (res) {
-          res.obj.position.set(tx, ty - 0.25, tz);
-          res.obj.rotation.y = rand() * Math.PI * 2;
-          this.worldGroup.add(res.obj);
-          this.freezeStatic(res.obj);
-        }
-      }
-
-      const bushCount = Math.round(18 * Math.max(0.3, biome.treeDensity));
-      for (let i = 0; i < bushCount; i++) {
-        const bx = (rand() - 0.5) * 90;
-        const bz = -13 + rand() * 13;
-        if (Math.abs(bx) < 5.0 && bz > -10 && bz < 3) continue;
-        const by = this.sampleTerrainHeight(bx, bz);
-        if (by < 0.25) continue;
-        const res = this.assets.cloneProp(i % 2 === 0 ? 'shrub' : 'fern', 1.1 + rand() * 0.9, false);
-        if (res) {
-          res.obj.position.set(bx, by - 0.08, bz);
-          res.obj.rotation.y = rand() * Math.PI * 2;
-          this.worldGroup.add(res.obj);
-          this.freezeStatic(res.obj);
-        }
-      }
-    }
-
-    // 8. Setup Spawn Point & Security Guard Patrol Routes per Biome
-    this.setupSpawnAndPatrolRoutes(map);
+    this.spawnPoint.set(0, 0, -5.5);
+    this.walkBounds = { minX: -60, maxX: 60, minZ: -38, maxZ: 40 };
+    this.buildLandmarks(rng, map);
+    this.spawnPoint.y = this.sampleSurfaceWithRocks(this.spawnPoint.x, this.spawnPoint.z);
+    this.placeRocks(rng);
+    this.placeSnags(rng);
+    this.placePlants(rng);
+    this.routes();
+    this.lamps.forEach((l, i) => { if (this.lampPower[i] === undefined) l.position.set(0, -80, 0); });
+    this.worldGroup.updateMatrixWorld(true);
+    this.worldGroup.traverse(o => { o.matrixAutoUpdate = false; });
+    for (const f of this.floats) { f.o.matrixAutoUpdate = true; }
+    if (this.beam) this.beam.matrixAutoUpdate = true;
+    return true;
   }
 
-  private buildBiomeSignatureLandmarks(
-    map: MapManifestRecord,
-    rand: () => number,
-    woodPbr: Awaited<ReturnType<RealisticAssetManager['getPbrTextures']>>
-  ) {
-    const plankMat = new THREE.MeshStandardMaterial({
-      map: woodPbr?.map ?? null,
-      normalMap: woodPbr?.normalMap ?? null,
-      roughnessMap: woodPbr?.roughnessMap ?? null,
-      color: 0xb88b5a,
-      roughness: 0.88
-    });
+  private y(x: number, z: number) { return this.field.sample(x, z); }
+  private finish(k: Kit, x: number, y: number, z: number, ry = 0, floating = 0, shadow = true): THREE.Group {
+    const g = k.build(this.mats, shadow);
+    g.position.set(x, y, z);
+    g.rotation.y = ry;
+    g.traverse(o => { o.userData.own = true; });
+    this.worldGroup.add(g);
+    if (floating) this.floats.push({ o: g, y, k: floating, ph: x + z });
+    return g;
+  }
+  private lamp(x: number, y: number, z: number, power = 26) { const i = this.lampPower.length; if (i < LAMPS) { this.lamps[i].position.set(x, y, z); this.lampPower.push(power); } }
+  private prop(key: string, h: number, x: number, y: number, z: number, ry = 0, shadow = true) {
+    const r = this.assets.cloneProp(key, h, shadow);
+    if (r) { r.obj.position.set(x, y, z); r.obj.rotation.y = ry; this.worldGroup.add(r.obj); }
+    return r;
+  }
+  private plat(x: number, z: number, w: number, d: number, topY: number, ry = 0) { this.platforms.push({ x, z, hw: w / 2, hd: d / 2, ry, topY }); }
+  private solid(x: number, z: number, r: number, y0: number, y1: number, soft = false) { this.obstacles.push({ x, z, r, y0, y1, soft }); }
+  /** Rải trụ chắn dọc một hình chữ nhật (nhà, container). */
+  private wall(x: number, z: number, w: number, d: number, ry: number, y0: number, y1: number) {
+    const r = Math.min(w, d) / 2, L = Math.max(w, d), n = Math.max(1, Math.ceil(L / (r * 1.2))), c = Math.cos(ry), s = Math.sin(ry);
+    for (let i = 0; i < n; i++) { const t = n === 1 ? 0 : -L / 2 + r + ((L - 2 * r) * i) / (n - 1), lx = w > d ? t : 0, lz = w > d ? 0 : t; this.solid(x + lx * c + lz * s, z - lx * s + lz * c, r * 1.08, y0, y1); }
+  }
+  /** Vùng cần thoáng: quanh chỗ đứng, trước mặt và trên các công trình. */
+  private open(x: number, z: number, pad = 0): boolean {
+    const dx = x - this.spawnPoint.x, dz = z - this.spawnPoint.z;
+    if (dx * dx + dz * dz < Math.pow(4.5 + pad, 2)) return false;
+    if (Math.abs(dx) < 5 + pad && dz > 0) return false;
+    for (const p of this.platforms) if (Math.hypot(x - p.x, z - p.z) < Math.hypot(p.hw, p.hd) + 0.4 + pad * 0.4) return false;
+    for (const o of this.obstacles) if (!o.soft && Math.hypot(x - o.x, z - o.z) < o.r + 0.5 + pad * 0.6) return false;
+    return true;
+  }
 
-    const placeStatic = (key: string, h: number, x: number, y: number, z: number, ry = 0, shadow = false) => {
-      const r = this.assets.cloneProp(key, h, shadow);
-      if (!r) return;
-      r.obj.position.set(x, y, z);
-      r.obj.rotation.y = ry;
-      this.worldGroup.add(r.obj);
-      this.freezeStatic(r.obj);
+  private buildLandmarks(rng: Rng, map: MapManifestRecord) {
+    switch (this.biomeId) {
+      case 'TropicalCoralReef': return this.buildHaLong(rng);
+      case 'OffshorePelagic': return this.buildOffshore();
+      case 'ArcticIceTundra': return this.buildArctic(rng);
+      case 'UrbanHarbor': return this.buildHarbor(rng);
+      case 'AlpineMountainStream': return this.buildAlpine(rng);
+      case 'NordicFjord': return this.buildFjord();
+      case 'SurfAndRock': return this.buildSurf();
+      case 'SEAsiaMekong': return this.buildMekong(rng, map);
+      case 'AmazonCongo': return this.buildAmazon(rng);
+      case 'MangroveEstuary': return this.buildMangrove(rng);
+      default: return this.buildLake(rng);
+    }
+  }
+
+  private addPier(x: number, z0: number, w: number, len: number, rail = false) {
+    const k = new Kit(), y = 0.62;
+    pier(k, w, len, y, 3.4, rail);
+    this.finish(k, x, 0, z0);
+    this.plat(x, z0 + len / 2, w, len, y + 0.03);
+    this.prop('crate', 0.42, x - w * 0.28, y + 0.03, z0 + len * 0.55, 0.3);
+    this.prop('bucket', 0.34, x + w * 0.3, y + 0.03, z0 + len - 0.8);
+    this.prop('fishing_supplies', 0.42, x + w * 0.24, y + 0.03, z0 + len * 0.7, 0.8);
+    const l = new Kit();
+    l.cyl('bark', 0.05, 0.045, 2.1, [0, 1.05, 0], 0x9a8468); l.bar('metal', [0, 2.0, 0], [0.34, 2.0, 0], 0.012, 0x333333); l.sphere('glow', 0.085, [0.32, 1.84, 0], 0xffc878, 1.3); l.cyl('metal', 0.1, 0.03, 0.07, [0.32, 1.97, 0], 0x3a3a3a);
+    this.finish(l, x + w / 2 - 0.1, y, z0 + len - 0.3, Math.PI);
+    this.lamp(x + w / 2 - 0.42, y + 1.8, z0 + len - 0.3, 20);
+  }
+  private boat(fn: (k: Kit) => void, x: number, z: number, ry: number, y = 0, k = 1) { const kit = new Kit(); fn(kit); return this.finish(kit, x, y, z, ry, k); }
+  private house(x: number, z: number, ry: number, o: Parameters<typeof nhaSan>[1]) {
+    const y = Math.max(this.y(x, z), 0.05), k = new Kit();
+    nhaSan(k, o);
+    this.finish(k, x, y, z, ry);
+    this.wall(x, z, o.w, o.d, ry, y + o.h - 0.1, y + o.h + 3.4);
+    this.lamp(x + Math.sin(ry) * (o.d / 2 + 1.4), y + o.h + 1.8, z + Math.cos(ry) * (o.d / 2 + 1.4), 30);
+  }
+
+  private buildMekong(rng: Rng, map: MapManifestRecord) {
+    this.addPier(9.5, -2.2, 1.9, 12.5);
+    this.house(-22, 13, 1.0, { w: 4.6, d: 4.4, h: 1.5, roof: 'thatch', roofCol: 0xc9b184, wall: 0xb39674, drop: 4 });
+    this.house(27, -8, -0.4, { w: 4.2, d: 4, h: 1.4, roof: 'iron', roofCol: 0x9a6a54, wall: 0x9db0a0, drop: 1.5 });
+    this.boat(k => xuongBaLa(k), 6.9, 5.2, 0.12, 0.02);
+    this.boat(k => xuongBaLa(k, 0x5f6f52), -14.5, 3.6, 1.1, 0.02);
+    this.boat(k => gheMay(k), 17.5, 13, -2.5, 0.1);
+    // Hồ thuỷ điện (Trị An, Dầu Tiếng…) có làng bè; các sông thì có thêm ghe.
+    const lake = /Hồ/.test(map.displayNameVI) || this.seed % 2 === 0;
+    if (lake) for (const [x, z, r] of [[-34, 46, 0.2], [-22, 58, -0.15], [-46, 62, 0.4], [38, 66, -0.3], [52, 54, 0.1]]) { this.boat(beCa, x, z, r, 0, 0.5); this.submergedSnags.push(new THREE.Vector3(x, -1.2, z)); }
+    else { this.boat(k => gheMay(k, 0x3f7a4c), -28, 40, 1.9, 0.1); this.boat(k => gheMay(k, 0x9a4a34), 34, 52, -1.7, 0.1); }
+    this.boat(k => xuongBaLa(k), -26, 50, 0.9, 0.02); this.boat(k => xuongBaLa(k), 26, 40, -0.6, 0.02);
+    this.floatingPlants(rng, 15, 0.7);
+  }
+
+  /** Lục bình trôi thành dề và đầm sen ven bờ. */
+  private floatingPlants(rng: Rng, mats: number, lotus: number) {
+    const leaf = new THREE.CircleGeometry(0.11, 9).rotateX(-Math.PI / 2 + 0.35), hy: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 9; i++) { const a = i * 2.4, d = 0.05 + i * 0.022, g = leaf.clone(); g.rotateY(a); g.translate(Math.cos(a) * d, 0.09 + (i % 3) * 0.035, Math.sin(a) * d); hy.push(g); }
+    const hyg = mergeWithColor(hy), flower = mergeWithColor([new THREE.ConeGeometry(0.045, 0.16, 6).translate(0, 0.27, 0)]);
+    const A: Placement[] = [], F: Placement[] = [], P: Placement[] = [], L: Placement[] = [], S: Placement[] = [];
+    for (let m = 0; m < mats; m++) {
+      let x = 0, z = 0, ok = false;
+      for (let t = 0; t < 14 && !ok; t++) { x = (rng() - 0.5) * 100; z = 4 + rng() * 52; ok = this.y(x, z) < -0.35 && !(Math.abs(x) < 11 && z < 40) && this.platformAt(x, z) < 0; }
+      if (!ok) continue;
+      const R = 1 + rng() * 2.6, n = Math.round(R * R * 26);
+      for (let i = 0; i < n; i++) { const a = rng() * 6.28, d = Math.sqrt(rng()) * R, p = { x: x + Math.cos(a) * d * 1.5, y: 0, z: z + Math.sin(a) * d, s: 0.8 + rng() * 0.7, r: rng() * 6.28 }; A.push(p); if (rng() < 0.05) F.push(p); }
+    }
+    for (let i = 0; i < 520 * lotus; i++) {
+      const side = rng() < 0.62 ? -1 : 1, x = side * (13 + rng() * 26), z = 1 + rng() * 15, h = this.y(x, z);
+      if (h > -0.25 || h < -1.7 || noise2(x * 0.16 + 5, z * 0.16) < 0.42 || this.platformAt(x, z) > 0) continue;
+      const up = rng() < 0.45;
+      P.push({ x, y: up ? 0.22 + rng() * 0.4 : 0.015, z, s: 0.7 + rng() * 0.7, r: rng() * 6.28 });
+      if (up) S.push({ x, y: 0, z, s: 1, r: 0 });
+      if (rng() < 0.1) L.push({ x: x + 0.2, y: 0.62 + rng() * 0.25, z, s: 0.9 + rng() * 0.4, r: rng() * 6.28 });
+    }
+    const vc = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.55, side: THREE.DoubleSide, vertexColors: true });
+    const pad = new THREE.CircleGeometry(0.36, 18, 0.16, 6.0).rotateX(-Math.PI / 2), pp = pad.attributes.position;
+    for (let i = 0; i < pp.count; i++) pp.setY(i, Math.hypot(pp.getX(i), pp.getZ(i)) * 0.16);
+    pad.computeVertexNormals();
+    const petals = Array.from({ length: 11 }, (_, i) => { const g = new THREE.SphereGeometry(0.1, 6, 5); g.scale(0.42, 1.15, 0.16); g.translate(0, 0.1, 0); g.rotateX(0.25 + (i % 2) * 0.4); g.rotateY((i / 11) * 6.28); return g; });
+    this.instanced(hyg, vc(0x5f8f34), A, 0.35); this.instanced(flower, vc(0xa88ad0), F); this.instanced(mergeWithColor([pad]), vc(0x4f8a3c), P, 0.3);
+    this.instanced(mergeWithColor([new THREE.CylinderGeometry(0.012, 0.012, 1.2, 4).translate(0, -0.25, 0)]), vc(0x5a7a3a), S);
+    this.instanced(mergeWithColor(petals), vc(0xf0a0b8), L);
+  }
+  private instanced(g: THREE.BufferGeometry, m: THREE.Material, items: Placement[], vary = 0.2, reflect = true) {
+    if (!items.length) { g.dispose(); m.dispose(); return; }
+    const before = this.worldGroup.children.length;
+    scatter(this.worldGroup, g, m, items, { cell: 60, vary, reflect });
+    for (let i = before; i < this.worldGroup.children.length; i++) this.worldGroup.children[i].userData.own = this.worldGroup.children[i].userData.ownMat = true;
+  }
+
+  private scatterProp(key: string, items: Placement[], o: Parameters<typeof scatter>[4]) {
+    const before = this.worldGroup.children.length;
+    for (const m of this.assets.propMeshes(key)) scatter(this.worldGroup, m.geo.clone().applyMatrix4(m.matrix), m.mat, items, o);
+    for (let i = before; i < this.worldGroup.children.length; i++) this.worldGroup.children[i].userData.own = true;
+  }
+
+  private buildAmazon(rng: Rng) {
+    this.addPier(9.5, -2, 1.6, 9);
+    this.house(-23, 14, 1.0, { w: 4.4, d: 4.2, h: 1.9, roof: 'thatch', roofCol: 0xa8946a, wall: 0x9a8260, drop: 4.5 });
+    this.boat(k => xuongBaLa(k, 0x6a4a30), 7, 4.4, 0.1, 0.02); this.boat(k => xuongBaLa(k, 0x6a4a30), -12, 5, 0.7, 0.02);
+    // Lá súng khổng lồ Victoria amazonica: vành cong lên
+    const V: Placement[] = [], R = 1.15, prof = [[0, 0.02], [R * 0.93, 0.02], [R, 0.05], [R * 1.015, 0.19]].map(p => new THREE.Vector2(p[0], p[1]));
+    for (let i = 0; i < 46; i++) { const x = (rng() - 0.5) * 80, z = 6 + rng() * 34; if (this.y(x, z) < -0.6 && Math.abs(x) > 8 && !V.some(q => Math.hypot(q.x - x, q.z - z) < 2.3)) V.push({ x, y: 0, z, s: 0.55 + rng() * 0.6, r: rng() * 6.28 }); }
+    this.instanced(mergeWithColor([new THREE.LatheGeometry(prof, 26)]), new THREE.MeshStandardMaterial({ color: 0x55843a, roughness: 0.6, side: THREE.DoubleSide, vertexColors: true }), V, 0.25);
+    this.floatingPlants(rng, 9, 0);
+  }
+
+  private buildMangrove(rng: Rng) {
+    this.addPier(9.5, -2, 1.5, 14, true);
+    this.house(-22, 14, 1.0, { w: 4.4, d: 4, h: 1.8, roof: 'thatch', roofCol: 0xb09a70, wall: 0xa08a68, drop: 4.5 });
+    this.boat(k => gheMay(k, 0x2f7f6f), 17, 11, -2.6, 0.1); this.boat(k => xuongBaLa(k), 7.2, 7, 0.1, 0.02);
+    // Đước mọc thẳng dưới nước nông, chừa luồng trước mặt
+    const at: Placement[] = [];
+    for (let i = 0; i < 190; i++) { const x = (rng() - 0.5) * 118, z = -4 + rng() * 60, h = this.y(x, z); if (h < 0.3 && h > -1.5 && Math.abs(x) > 12 + z * 0.12 && noise2(x * 0.07, z * 0.07) > 0.4 && this.open(x, z, 1)) at.push({ x, y: h + 0.5, z, s: 0.8 + rng() * 0.5, r: rng() * 6.28 }); }
+    this.trees('mangrove', at, 3, true);
+    for (let i = 0; i < at.length; i += 9) this.submergedSnags.push(new THREE.Vector3(at[i].x, at[i].y, at[i].z));
+    // Đáy vuông tôm: hàng cọc lưới
+    const k = new Kit();
+    for (let i = 0; i < 16; i++) { k.cyl('bark', 0.05, 0.04, 3.4, [i * 1.1, 0, 0], 0x8a7860); if (i < 15) k.box('net', 1.08, 0.9, 0.012, [i * 1.1 + 0.55, 0.55, 0], 0x6f7a6a); }
+    this.finish(k, 24, -0.6, 30, -0.35);
+  }
+
+  private buildLake(rng: Rng) {
+    const eu = this.biomeId === 'EuropeanCarpRiver';
+    this.addPier(9.5, -2, 2, eu ? 8 : 12.5, !eu);
+    const hx = eu ? -20 : -18, hz = -13, k = new Kit(), y = this.y(hx, hz);
+    nhaGo(k, 5, 6, eu ? 0xb8a888 : 0x8a6244, eu ? 0x7a5a4a : 0x4a5a50, 0.4);
+    this.finish(k, hx, y + 0.45, hz, 0.5); this.wall(hx, hz, 5, 6, 0.5, y, y + 4.5); this.lamp(hx + 1.8, y + 2.2, hz + 3.4, 26);
+    this.boat(b => xuongBaLa(b, eu ? 0x4a6a4a : 0x8a3f30), 6.6, 4.6, 0.15, 0.03);
+    this.boat(b => xuongBaLa(b, 0x3f5f7a), -30, 34, 0.8, 0.03);
+    if (eu) { // chòi câu cá chép: lều + giá cần
+      const t = new Kit(); leu(t, 0x55633c); const tx = 5.6, tz = -9; this.finish(t, tx, this.y(tx, tz), tz, -0.4); this.solid(tx, tz, 1, 0, this.y(tx, tz) + 1.5);
+      const w = new Kit(); w.hull('planks', [[-3, 0.8, 0.7, 0.7, -0.2], [0, 1.1, 0.6, 0.9, -0.2], [3, 0.8, 0.7, 0.7, -0.2]], 0x2f4f3f, 0x8a7a60); w.box('planks', 1.7, 1.0, 3.2, [0, 1.1, 0], 0xb03a30); w.box('planks', 2, 0.08, 3.5, [0, 1.65, 0], 0xe8e2d0);
+      this.finish(w, 34, 0.1, 44, 1.2, 0.5);
+    }
+    this.floatingPlants(rng, eu ? 6 : 8, eu ? 0.5 : 0.4);
+  }
+
+  private buildAlpine(rng: Rng) {
+    const k = new Kit(), hx = -15, hz = -14, y = this.y(hx, hz);
+    nhaGo(k, 5, 5.5, 0x7a5236, 0x3f4a4c, 0.5);
+    this.finish(k, hx, y + 0.4, hz, 0.6); this.wall(hx, hz, 5, 5.5, 0.6, y - 1, y + 4.4); this.lamp(hx + 2, y + 2.2, hz + 3.2, 24);
+    // Đá giữa dòng, mỗi hòn là một chỗ đứng
+    for (let i = 0; i < 17; i++) {
+      const z = 5 + i * 5.2 + rng() * 2, x = (rng() - 0.5) * 24, h = this.y(x, z);
+      if (h > -0.3 || (Math.abs(x) < 3.4 && z < 26)) continue;
+      const H = -h + 0.5 + rng() * 1.1, r = this.prop(this.look.rockKeys[i % 4], H, x, h - 0.15, z, rng() * 6.28);
+      if (r) { this.plat(x, z, r.halfW * 1.3, r.halfD * 1.3, h - 0.15 + H * 0.86); this.solid(x, z, Math.min(r.halfW, r.halfD) * 0.8, h, h + H * 0.85); this.submergedSnags.push(new THREE.Vector3(x, h * 0.5, z)); }
+    }
+    // Thác đổ cuối thung lũng
+    const W = 7, H = 17, g = new THREE.PlaneGeometry(W, H, 10, 24), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const v = p.getY(i) / H + 0.5; p.setZ(i, -Math.pow(1 - v, 2) * 4 + noise2(p.getX(i) * 1.3, v * 9) * 0.5); }
+    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { uT: windUniform }, transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }', fragmentShader: 'uniform vec2 uT; varying vec2 vU; float h(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y);} float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);} void main(){ float s=n(vec2(vU.x*22.0,vU.y*5.0+uT.x*2.6))*0.6+n(vec2(vU.x*50.0,vU.y*11.0+uT.x*4.4))*0.4; float e=smoothstep(0.0,0.16,vU.x)*smoothstep(1.0,0.84,vU.x); gl_FragColor=vec4(mix(vec3(0.55,0.68,0.74),vec3(0.97),s),e*(0.45+0.55*s)*smoothstep(0.0,0.05,vU.y)); }' }));
+    const wz = 118, wx = Math.sin(wz * 0.055 + this.seed * 0.017) * 9 + Math.sin(wz * 0.021) * 6 - Math.sin(this.seed * 0.017) * 9;
+    m.position.set(wx, H / 2 - 0.8, wz); m.rotation.y = Math.PI; m.renderOrder = 11; m.userData.own = m.userData.ownMat = true;
+    this.worldGroup.add(m);
+    for (const [dx, hh, s] of [[-9, 21, 0.3], [9, 20, 2.1], [0, 18.5, 4]] as const) { const q = this.prop('rock_moss', hh, wx + dx, -2, wz + 6 + Math.abs(dx) * 0.2, s, false); if (!q) break; }
+  }
+
+  private buildFjord() {
+    this.addPier(9.5, -1.5, 2.2, 11, true);
+    // Làng chài rorbu đỏ trên cọc
+    for (const [x, z, r, c] of [[-17, 9, 1.0, 0xa8332a], [-21, 17, 1.15, 0xb8842e], [-24, 26, 1.25, 0xa8332a], [24, 13, -1.0, 0xa8332a], [27, 22, -1.2, 0xe8e2d4]] as const) {
+      const k = new Kit(), y = Math.max(1.4, this.y(x, z) + 0.4); nhaGo(k, 4.6, 5.6, c, 0x3f464c, 5); this.finish(k, x, y, z, r); this.wall(x, z, 4.6, 5.6, r, y - 1, y + 4.4);
+    }
+    this.lamp(-14, 3.2, 10.6, 34); this.lamp(21, 3.2, 14.6, 34);
+    this.boat(k => gheMay(k, 0xe8e6de), 15.5, 7, -2.7, 0.1); this.boat(k => gheMay(k, 0x3a78a0), -12, 21, 0.8, 0.1);
+  }
+
+  private buildSurf() {
+    const k = new Kit(), x = -36, z = 58; haiDang(k);
+    const base = 2.4;
+    const isl = this.assets.cloneProp('boulder_04', 6, true);
+    if (isl) { isl.obj.position.set(x, -3.6, z); isl.obj.scale.set(11, 6.8, 11); this.worldGroup.add(isl.obj); }
+    this.finish(k, x, base, z);
+    this.solid(x, z, 4, -2, base + 20);
+    const cone = new THREE.CylinderGeometry(0.4, 5, 70, 18, 1, true).translate(0, -35, 0).rotateX(-Math.PI / 2);
+    this.beam = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({ color: 0xfff2cc, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false }));
+    this.beam.position.set(x, base + 18.1, z); this.beam.userData.own = this.beam.userData.ownMat = true; this.beam.renderOrder = 12;
+    this.worldGroup.add(this.beam);
+    this.boat(b => gheMay(b), 34, 46, -0.9, 0.1);
+    this.prop('fishing_supplies', 0.42, 1.6, this.y(1.6, -5), -5, 0.4);
+  }
+
+  private buildOffshore() {
+    const k = new Kit(), W = 6.4, L = 15; // tàu câu mực vỏ thép, người chơi đứng ở mũi
+    k.hull('plain', [[-L + 3, 2.6, 1.5, 2.2, -1.2], [-6, 3.2, 1.5, 2.7, -1.8], [0, 3.2, 1.5, 2.5, -1.8], [3.4, 2.2, 1.9, 1.0, -1.4], [6, 0.15, 2.6, 0.05, 0.4]], 0x1f4a78, 0xd8d8d0, 0.12);
+    k.box('planks', W - 0.3, 0.12, 13.6, [0, 1.42, -5.2], 0xb09a78); k.box('planks', 4.4, 0.12, 2.2, [0, 1.42, 2.4], 0xb09a78); k.box('planks', 2.2, 0.12, 1.2, [0, 1.42, 3.8], 0xb09a78);
+    k.box('plain', 4, 2.3, 4, [0, 2.6, -8], 0xf0eee6); k.box('glass', 4.05, 0.75, 3.2, [0, 3.0, -7.7], 0x1d2a32); k.box('plain', 4.5, 0.12, 4.8, [0, 3.8, -7.9], 0x2a5a8a);
+    k.box('plain', 0.8, 1.8, 0.04, [0.9, 2.35, -5.98], 0x2a4a66);
+    k.bar('metal', [0, 3.8, -8], [0, 8.6, -8], 0.07, 0xc8c8c4); k.bar('metal', [-1.2, 7.2, -8], [1.2, 7.2, -8], 0.03, 0xc8c8c4); k.box('plain', 1.1, 0.14, 0.2, [0, 8.7, -8], 0xf0f0f0);
+    for (const s of [-1, 1]) {
+      const rail: [number, number, number][] = [[s * 3.05, 0, -11.5], [s * 3.1, 0, -6], [s * 3.1, 0, 0], [s * 2.35, 0, 2.6], [s * 0.7, 0.45, 5.1]];
+      for (let i = 0; i < rail.length - 1; i++) for (const h of [2.0, 2.4]) k.bar('metal', [rail[i][0], h + rail[i][1], rail[i][2]], [rail[i + 1][0], h + rail[i + 1][1], rail[i + 1][2]], 0.02, 0xe0e0dc);
+      for (const r of rail) k.bar('metal', [r[0], 1.4, r[2]], [r[0], 2.4 + r[1], r[2]], 0.022, 0xe0e0dc);
+      k.bar('metal', [s * 3.1, 3.5, -10.6], [s * 3.1, 3.5, -1.5], 0.03, 0xc0c0bc);
+      for (let i = 0; i < 6; i++) k.sphere('glow', 0.15, [s * 3.1, 3.3, -10 + i * 1.6], 0xf4f8ff, 1.35);
+      for (const z of [-10.6, -6, -1.5]) k.bar('metal', [s * 3.05, 1.4, z], [s * 3.1, 3.5, z], 0.03, 0xc0c0bc);
+      k.cyl('metal', 0.045, 0.04, 0.4, [s * 2.7, 1.68, -3.2], 0x888888); k.bar('plain', [s * 2.7, 1.7, -3.2], [s * 4.6, 4.2, -2.6], 0.014, 0x222222);
+    }
+    this.finish(k, 0, 0, 0);
+    this.prop('crate', 0.6, -2.2, 1.48, -4.4, 0.2); this.prop('drum', 0.85, 2.4, 1.48, -5, 0); this.prop('plastic_crate', 0.35, 2.2, 1.48, -2.2, 0.3); this.prop('fishing_supplies', 0.42, -1.9, 1.48, -1.6, -0.4); this.prop('lifebuoy', 0.7, 1.95, 2.3, -5.92, 0);
+    this.plat(0, -5, 5.6, 13, 1.48); this.plat(0, 2.4, 3.8, 2.4, 1.48); this.plat(0, 3.8, 1.8, 1, 1.48);
+    this.wall(0, -8, 4, 4, 0, 1.4, 3.9);
+    this.lamp(3.1, 3.4, -4, 40); this.lamp(-3.1, 3.4, -4, 40);
+    this.spawnPoint.set(0, 1.48, 1.2);
+    this.walkBounds = { minX: -2.8, maxX: 2.8, minZ: -11.2, maxZ: 4.2 };
+    const b = this.prop('buoy', 3.2, 24, -0.9, 40); if (b) this.floats.push({ o: b.obj, y: -0.9, k: 1, ph: 2 });
+    this.boat(x => { x.at(0, 0, 0, 0, () => cargoShip(x, 77)); }, -170, 330, 1.2, 0, 0.1);
+    for (const s of [[14, -6, 24], [-18, -9, 33], [30, -8, 50]]) this.submergedSnags.push(new THREE.Vector3(s[0], s[1], s[2]));
+  }
+
+  private buildArctic(rng: Rng) {
+    // Thềm băng: đi được tới mép z = 5, phía ngoài là nước mở với băng trôi
+    const floe = (w: number, d: number, th: number, sd: number) => {
+      const N = 26, s = new THREE.Shape();
+      for (let i = 0; i <= N; i++) { const a = (i / N) * 6.283, r = 0.86 + 0.28 * noise2(Math.cos(a) * 2.2 + sd, Math.sin(a) * 2.2 + sd), x = Math.cos(a) * w * r / 2, y = Math.sin(a) * d * r / 2; i ? s.lineTo(x, y) : s.moveTo(x, y); }
+      return new THREE.ExtrudeGeometry(s, { depth: th, bevelEnabled: true, bevelSize: 0.12, bevelThickness: 0.07, bevelSegments: 1 }).rotateX(-Math.PI / 2);
     };
-
-    if (map.biomeId === 'TropicalCoralReef') {
-      // Dramatic Ha Long Bay / Limestone Karst sea pillars rising out of turquoise water!
-      for (let i = 0; i < 7; i++) {
-        const kx = (i - 3) * 26 + (rand() - 0.5) * 10;
-        const kz = 46 + rand() * 48;
-        const kh = 16 + rand() * 20;
-        const karst = this.assets.cloneProp(i % 2 === 0 ? 'moss_rock' : 'boulder', kh, false);
-        if (karst) {
-          karst.obj.position.set(kx, -2.5, kz);
-          karst.obj.rotation.y = rand() * Math.PI * 2;
-          this.worldGroup.add(karst.obj);
-          this.freezeStatic(karst.obj);
-        }
-      }
-      // Sandy beach fishing boat anchored right in the turquoise cove
-      const b = this.assets.cloneProp('fishing_boat_modern', 4.5, true);
-      if (b) { b.obj.position.set(16, -0.25, 14); b.obj.rotation.y = -0.45; this.worldGroup.add(b.obj); this.dockedBoat = b.obj; this.dockedBoatBaseY = -0.25; }
-      return;
+    const ice = new Kit();
+    const shape = new THREE.Shape(); shape.moveTo(-75, 9); for (let x = -75; x <= 75; x += 1.5) shape.lineTo(x, -(4.9 + (fbm(x * 0.21 + this.seed, 3, 3) - 0.45) * 2.4 * (Math.abs(x) > 5 ? 1 : 0.15))); shape.lineTo(75, 9);
+    ice.add(new THREE.ExtrudeGeometry(shape, { depth: 0.42, bevelEnabled: true, bevelSize: 0.1, bevelThickness: 0.05, bevelSegments: 1 }).rotateX(-Math.PI / 2).translate(0, -0.2, 0), 'plain', 0xdcecf6);
+    this.finish(ice, 0, 0, 0);
+    this.plat(0, -2, 150, 13.2, 0.27);
+    const F = [0, 1, 2].map(i => { const k = new Kit(); k.add(floe(1, 1, 0.28 + i * 0.05, i * 7), 'plain', 0xe2f0f8); return k.build(this.mats, false).children[0] as THREE.Mesh; });
+    for (let i = 0; i < 46; i++) {
+      const x = (rng() - 0.5) * 150, z = 9 + rng() * 120, s = 1.2 + rng() * rng() * 9;
+      if (Math.abs(x) < 9 && z < 50) continue;
+      const m = new THREE.Mesh(F[i % 3].geometry, this.mats.plain); m.scale.set(s, 0.8 + s * 0.08, s * (0.6 + rng() * 0.5)); m.position.set(x, -0.17, z); m.rotation.y = rng() * 6.28; m.receiveShadow = true; m.userData.own = true;
+      this.worldGroup.add(m); this.floats.push({ o: m, y: -0.17, k: 1, ph: rng() * 6 });
     }
-
-    if (map.biomeId === 'OffshorePelagic') {
-      // Offshore Fishing Rig / Big Trawler Deck floating in 360° open blue ocean!
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(16, 1.4, 12), new THREE.MeshStandardMaterial({ color: 0x3b4d5c, roughness: 0.75, metalness: 0.35 }));
-      deck.position.set(0, 0.75, -2);
-      deck.receiveShadow = true;
-      this.worldGroup.add(deck);
-      this.freezeStatic(deck);
-      this.climbableRocks.push({ minX: -8, maxX: 8, minZ: -8, maxZ: 4, topY: 1.48 });
-
-      placeStatic('crate', 0.85, -5.5, 1.45, -5, 0.2);
-      placeStatic('fishing_supplies', 0.9, 5.2, 1.45, -4.5, -0.4);
-      placeStatic('lantern', 0.6, 6.8, 1.45, 2.8, 0);
-      const glow = new THREE.PointLight(0xffb454, 4.5, 16, 1.6);
-      glow.position.set(6.8, 2.2, 2.8);
-      this.worldGroup.add(glow);
-
-      const trawler = this.assets.cloneProp('fishing_boat_modern', 6.0, true);
-      if (trawler) { trawler.obj.position.set(22, -0.3, 18); trawler.obj.rotation.y = -0.6; this.worldGroup.add(trawler.obj); this.dockedBoat = trawler.obj; this.dockedBoatBaseY = -0.3; }
-      return;
+    // Núi băng xa
+    for (const [x, z, r, h] of [[-70, 130, 16, 22], [50, 160, 22, 30], [10, 210, 13, 15], [110, 120, 14, 19]]) {
+      const g = new THREE.IcosahedronGeometry(1, 3), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) { const X = p.getX(i), Y = p.getY(i), Z = p.getZ(i), k = 0.7 + 0.55 * noise2(X * 1.7 + x, Z * 1.7 + Y); p.setXYZ(i, X * k * r, (Math.max(Y, -0.3) * k + 0.1) * h, Z * k * r); }
+      const G2 = g.toNonIndexed(); G2.computeVertexNormals(); const k = new Kit(); k.add(G2, 'plain', 0xcfe6f4); this.finish(k, x, 0, z, 0, 0, false);
     }
-
-    if (map.biomeId === 'ArcticIceTundra') {
-      // Walkable Frozen Ice Sheet over the lake with 3 cut circular Ice-Fishing Holes!
-      const iceMat = new THREE.MeshStandardMaterial({ color: 0xdff0ff, roughness: 0.22, metalness: 0.08, transparent: true, opacity: 0.88 });
-      const iceSheet = new THREE.Mesh(new THREE.BoxGeometry(90, 0.35, 26), iceMat);
-      iceSheet.position.set(0, 0.12, 6);
-      iceSheet.receiveShadow = true;
-      this.worldGroup.add(iceSheet);
-      this.freezeStatic(iceSheet);
-      this.climbableRocks.push({ minX: -45, maxX: 45, minZ: -7, maxZ: 18, topY: 0.31 });
-
-      // Dark blue ice-fishing holes cut into the ice!
-      const holeMat = new THREE.MeshBasicMaterial({ color: 0x0a2b4a });
-      for (const hx of [-8, 0, 8]) {
-        const hole = new THREE.Mesh(new THREE.CircleGeometry(1.15, 20), holeMat);
-        hole.rotation.x = -Math.PI / 2;
-        hole.position.set(hx, 0.32, 14);
-        this.worldGroup.add(hole);
-        this.freezeStatic(hole);
-      }
-      placeStatic('crate', 0.7, 3.2, 0.3, 11.5, 0.3);
-      placeStatic('lantern', 0.55, 3.2, 1.0, 11.5, 0);
-      return;
-    }
-
-    if (map.biomeId === 'UrbanHarbor') {
-      // Concrete Harbor Quay Wall + Yellow Safety Bollards + Warm Harbor Streetlamps + Cargo Crates!
-      const wallMat = new THREE.MeshStandardMaterial({ color: 0x626870, roughness: 0.9 });
-      const quay = new THREE.Mesh(new THREE.BoxGeometry(130, 3.2, 16), wallMat);
-      quay.position.set(0, 0, -6.8);
-      quay.receiveShadow = true;
-      this.worldGroup.add(quay);
-      this.freezeStatic(quay);
-      this.climbableRocks.push({ minX: -65, maxX: 65, minZ: -15, maxZ: 1.2, topY: 1.62 });
-
-      const bollardMat = new THREE.MeshStandardMaterial({ color: 0xe6b422, roughness: 0.4, metalness: 0.5 });
-      for (let bx = -42; bx <= 42; bx += 14) {
-        const b = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.55, 10), bollardMat);
-        b.position.set(bx, 1.85, 0.6);
-        this.worldGroup.add(b);
-        this.freezeStatic(b);
-
-        // Warm harbor light post
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 5.2, 8), wallMat);
-        pole.position.set(bx, 4.1, -3.5);
-        this.worldGroup.add(pole);
-        this.freezeStatic(pole);
-        const l = new THREE.PointLight(0xffbd66, 5.5, 22, 1.5);
-        l.position.set(bx, 6.5, -3.0);
-        this.worldGroup.add(l);
-      }
-      placeStatic('crate', 1.1, -9, 1.6, -2.5, 0.15);
-      placeStatic('barrel', 1.0, -7.2, 1.6, -2.2, 0);
-      placeStatic('fishing_supplies', 0.85, 8, 1.6, -1.0, 0.4);
-      const boat = this.assets.cloneProp('fishing_boat_modern', 5.2, true);
-      if (boat) { boat.obj.position.set(18, -0.25, 10); boat.obj.rotation.y = -0.2; this.worldGroup.add(boat.obj); this.dockedBoat = boat.obj; this.dockedBoatBaseY = -0.25; }
-      return;
-    }
-
-    if (map.biomeId === 'AlpineMountainStream') {
-      // Mid-stream granite boulders creating roaring canyon rapids!
-      for (let i = 0; i < 6; i++) {
-        const bx = (rand() - 0.5) * 18;
-        const bz = 10 + i * 9;
-        placeStatic('boulder', 1.8 + rand() * 1.4, bx, -0.8, bz, rand() * 6.28, true);
-      }
-      placeStatic('fishing_supplies', 0.8, 5.5, this.sampleTerrainHeight(5.5, -5), -5, 0.4);
-      return;
-    }
-
-    // Default Mekong / Amazon / Estuary / Temperate / Carp / Fjord / Surf: Wooden Pier + Boats + Lily Pads!
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x5c3e24, roughness: 0.92 });
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.26, 14.5), plankMat);
-    deck.position.set(9.5, 0.52, 4.5);
-    deck.castShadow = true;
-    deck.receiveShadow = true;
-    this.worldGroup.add(deck);
-    this.freezeStatic(deck);
-
-    const postGeo = new THREE.CylinderGeometry(0.14, 0.16, 4.0, 10);
-    for (let pz = -1.8; pz <= 11.2; pz += 3.2) {
-      for (const px of [7.9, 11.1]) {
-        const post = new THREE.Mesh(postGeo, postMat);
-        post.position.set(px, -0.95, pz);
-        this.worldGroup.add(post);
-        this.freezeStatic(post);
-      }
-    }
-    this.climbableRocks.push({ minX: 7.7, maxX: 11.3, minZ: -2.8, maxZ: 11.8, topY: 0.66 });
-
-    placeStatic('crate', 0.65, 8.3, 0.65, 2.8, 0.35);
-    placeStatic('bucket', 0.45, 10.6, 0.65, 9.8, 0);
-    placeStatic('fishing_supplies', 0.85, 8.6, 0.65, 7.6, 0.5);
-    placeStatic('lantern', 0.55, 10.9, 0.65, 11.1, 0);
-    const glow = new THREE.PointLight(0xffb454, 4.0, 12, 1.8);
-    glow.position.set(10.9, 1.15, 11.1);
-    this.worldGroup.add(glow);
-
-    // Floating Lily-Pad clusters on SE Asia / Amazon / Carp / Temperate lakes!
-    if (map.biomeId === 'SEAsiaMekong' || map.biomeId === 'AmazonCongo' || map.biomeId === 'EuropeanCarpRiver' || map.biomeId === 'NorthAmericaTemperate') {
-      const padMat = new THREE.MeshStandardMaterial({ color: 0x2f7a2c, roughness: 0.68 });
-      const padGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.03, 10);
-      for (let i = 0; i < 28; i++) {
-        const lx = -30 + rand() * 54;
-        const lz = 6 + rand() * 14;
-        const pad = new THREE.Mesh(padGeo, padMat);
-        pad.position.set(lx, 0.04, lz);
-        this.worldGroup.add(pad);
-        this.freezeStatic(pad);
-      }
-    }
-
-    const boatRes = this.assets.cloneProp('fishing_boat_modern', 4.4, true) || this.assets.cloneProp('motorboat', 3.0, true);
-    if (boatRes) {
-      boatRes.obj.position.set(16.4, -0.25, 10.2);
-      boatRes.obj.rotation.y = -0.35;
-      this.worldGroup.add(boatRes.obj);
-      this.dockedBoat = boatRes.obj;
-      this.dockedBoatBaseY = -0.25;
-    }
-    placeStatic('motorboat', 3.0, -24, -0.25, 28, 0.85);
+    const t = new Kit(); leu(t, 0xd8602c); this.finish(t, -9, 0.27, -4, 0.5); this.solid(-9, -4, 1, 0, 1.8);
+    const h = new Kit(); nhaGo(h, 2.6, 3, 0x9a4a34, 0x5a6268); this.finish(h, 11, 0.36, -5, -0.3); this.wall(11, -5, 2.6, 3, -0.3, 0, 4);
+    this.lamp(11, 2.4, -2.6, 28); this.lamp(-8, 1.6, -2.4, 18);
+    this.prop('crate', 0.5, 3.4, 0.27, 1.5, 0.3); this.prop('fishing_supplies', 0.42, -2.7, 0.27, 0.6, 0.4);
+    this.spawnPoint.set(0, 0.27, 0.5);
   }
 
-  private setupSpawnAndPatrolRoutes(map: MapManifestRecord) {
-    if (map.biomeId === 'OffshorePelagic') {
-      this.spawnPoint.set(0, 1.5, -1.5);
-      // Coast Guard patrol boat sweeps across the horizon!
-      this.patrolWaypoints = [
-        [new THREE.Vector3(-6, 1.5, -6), new THREE.Vector3(6, 1.5, -6)]
-      ];
-      return;
+  private buildHarbor(rng: Rng) {
+    const k = new Kit(), cols = [0xa83a2c, 0x2f5f8f, 0x3a7a54, 0xc88a2a, 0x8a8d90, 0x7a4468, 0xd8d4c8];
+    // Mép bến: tường, đệm va, bích neo, gờ vàng đen
+    k.box('concrete', 150, 5, 1.1, [0, -1.02, 1.0], 0xb8b4aa); k.box('concrete', 150, 0.22, 0.34, [0, 1.6, 1.35], 0xc8c4b8);
+    for (let x = -72; x < 72; x += 1.6) k.box('plain', 0.8, 0.225, 0.345, [x, 1.602, 1.352], 0xd8a820);
+    for (let x = -66; x <= 66; x += 6) for (let i = 0; i < 2; i++) { k.add(new THREE.TorusGeometry(0.42, 0.17, 8, 14).rotateY(0).translate(x, 0.45 - i * 0.1, 1.72), 'plain', 0x1b1c1e); }
+    for (let x = -60; x <= 60; x += 12) { k.cyl('metal', 0.2, 0.17, 0.5, [x + 3, 1.75, 0.5], 0x3a3e42, [0, 0, 0], 12); k.cyl('metal', 0.29, 0.29, 0.1, [x + 3, 2.02, 0.5], 0x3a3e42, [0, 0, 0], 12); }
+    for (const z of [-3.6, -16.6]) k.box('metal', 150, 0.04, 0.09, [0, 1.52, z], 0x6a6a68);
+    this.finish(k, 0, 0, 0);
+    this.plat(0, -30, 150, 62.4, 1.5);
+    const stack = new Kit();
+    for (let r = 0; r < 3; r++) for (let i = -8; i <= 8; i++) {
+      const x = i * 7.1 + (rng() - 0.5) * 0.4, z = -11 - r * 9, n = 1 + Math.floor(rng() * 3.4);
+      if (Math.abs(x) < 6 && r === 0) continue;
+      if (rng() < 0.18) continue;
+      for (let y = 0; y < n; y++) stack.at(x, 1.5 + y * 2.6, z, Math.PI / 2 + (rng() - 0.5) * 0.02, () => container(stack, cols[Math.floor(rng() * cols.length)]));
+      this.wall(x, z, 6.1, 2.44, 0, 1.5, 1.5 + n * 2.6);
     }
-    if (map.biomeId === 'UrbanHarbor') {
-      this.spawnPoint.set(0, 1.65, -2.5);
-      this.patrolWaypoints = [
-        [new THREE.Vector3(-28, 1.65, -2.5), new THREE.Vector3(-4, 1.65, -2.5), new THREE.Vector3(-4, 1.65, -8), new THREE.Vector3(-28, 1.65, -8)],
-        [new THREE.Vector3(26, 1.65, -2.5), new THREE.Vector3(8, 1.65, -2.5), new THREE.Vector3(8, 1.65, -7), new THREE.Vector3(26, 1.65, -7)]
-      ];
-      return;
+    this.finish(stack, 0, 0, 0);
+    const c = new Kit(); c.at(-34, 1.5, -3.6, 0, () => cauDan(c)); c.at(40, 1.5, -3.6, 0, () => cauDan(c, 0x2f6fa8)); this.finish(c, 0, 0, 0);
+    for (const x of [-40, -28, 34, 46]) this.solid(x, -3.6, 0.7, 1.4, 28);
+    const l = new Kit(); for (let i = -4; i <= 4; i++) { l.at(i * 13 + 4, 1.5, -6.2, 0, () => denDuong(l)); this.solid(i * 13 + 4, -6.2, 0.12, 1.4, 7); } this.finish(l, 0, 0, 0);
+    for (const x of [4, -9, 17, -22]) this.lamp(x, 6.6, -4.6, 85);
+    this.prop('drum', 0.88, 7.4, 1.5, -1.6); this.prop('drum', 0.88, 8.1, 1.5, -1.3, 1); this.prop('plastic_crate', 0.35, -3.2, 1.5, -0.6, 0.3); this.prop('crate', 0.62, -7, 1.5, -2, 0.2); this.prop('fishing_supplies', 0.42, 2.4, 1.5, -1, 0.4); this.prop('lifebuoy', 0.7, 4.0, 2.3, -6.02);
+    this.boat(b => cargoShip(b, 5 + this.seed), 62, 52, 1.35, 0, 0.1); this.boat(b => gheMay(b, 0x8a2f28), 17, 7.5, 1.5, 0.1); this.boat(b => gheMay(b, 0x24506a), -19, 6.8, 1.65, 0.1);
+    // Bờ bên kia: kho bãi và nhà cao tầng sáng đèn
+    const city = new Kit();
+    for (let i = 0; i < 44; i++) {
+      const x = -230 + i * 10.8 + rng() * 5, z = 175 + rng() * 60, h = 8 + Math.pow(rng(), 2) * 62, w = 8 + rng() * 9;
+      city.box('plain', w, h, w * 0.8, [x, h / 2, z], [0x9aa0a4, 0xb0aca0, 0x8a9298, 0xa89c90][i % 4]);
+      for (let f = 0; f < Math.min(18, h / 3.2); f++) for (let q = 0; q < 4; q++) if (rng() < 0.5) city.box('glow', w * 0.15, 1.1, 0.1, [x - w * 0.36 + q * w * 0.24, 3 + f * 3.1, z - w * 0.4 - 0.06], 0xffdca0);
     }
-    if (map.biomeId === 'ArcticIceTundra') {
-      this.spawnPoint.set(0, 0.35, 8);
-      this.patrolWaypoints = [
-        [new THREE.Vector3(-24, 0.35, 3), new THREE.Vector3(24, 0.35, 3)]
-      ];
-      return;
-    }
-
-    this.spawnPoint.set(0, this.sampleSurfaceWithRocks(0, -5.5), -5.5);
-    const pt = (x: number, z: number) => new THREE.Vector3(x, this.sampleSurfaceWithRocks(x, z), z);
-    // 2 Security Guards patrolling left bank & right bank/pier!
-    this.patrolWaypoints = [
-      [pt(-26, -7), pt(-8, -6), pt(-8, -14), pt(-26, -13)],
-      [pt(24, -7), pt(10, -5), pt(9.5, 5), pt(10, -5), pt(24, -12)]
-    ];
+    this.finish(city, 0, 1, 0, 0, 0, false);
+    this.spawnPoint.set(0, 1.5, -1.2);
+    this.walkBounds = { minX: -58, maxX: 58, minZ: -34, maxZ: 1.1 };
   }
 
-  private pickHdriKey(biomeId: string): string {
-    if (biomeId === 'TropicalCoralReef' || biomeId === 'OffshorePelagic' || biomeId === 'SurfAndRock') return 'tropical_ocean';
-    if (biomeId === 'NordicFjord' || biomeId === 'ArcticIceTundra') return 'arctic_fjord';
-    if (biomeId === 'AmazonCongo' || biomeId === 'MangroveEstuary') return 'golden_dawn';
-    return 'river_day';
+  private buildHaLong(rng: Rng) {
+    this.addPier(9.5, -1.5, 2, 13);
+    const spots: number[][] = [[-34, 58, 9, 26], [-8, 96, 13, 38], [30, 74, 10, 30], [58, 104, 15, 44], [-62, 92, 14, 40], [-30, 140, 18, 52], [18, 150, 14, 36], [90, 150, 20, 56], [-100, 140, 20, 50], [48, 200, 26, 62], [-60, 220, 28, 58], [0, 240, 22, 46], [130, 220, 28, 60], [-140, 230, 30, 56], [44, 44, 4.5, 11], [-52, 40, 4, 9]];
+    const at: Placement[] = [], k = new Kit();
+    spots.forEach(([x, z, r, h], i) => {
+      const near = z < 110, q = karstGeometry(r, h, this.seed * 0.1 + i * 3.7, noise2, near ? 1.5 : 0.9);
+      const g = q.rock.toNonIndexed(); q.rock.dispose(); g.translate(x, 0, z); g.computeVertexNormals(); k.add(g, 'karst');
+      for (const t of q.tops) if (rng() < (near ? 0.8 : 0.42)) at.push({ x: x + t.x, y: t.y, z: z + t.z, s: 1.5 + rng() * 1.6, r: rng() * 6.28 });
+      this.submergedSnags.push(new THREE.Vector3(x, -3, z - r));
+    });
+    this.finish(k, 0, 0, 0, 0, 0, false);
+    this.bushesAt(at, false);
+    this.boat(thuyenBuom, -17, 44, 1.0, 0.1, 0.6); this.boat(thuyenBuom, 46, 128, -0.8, 0.1, 0.6);
+    this.boat(b => gheMay(b), 17, 11, -2.5, 0.1); this.boat(b => xuongBaLa(b), 7, 5.5, 0.1, 0.02);
+    const c: Placement[] = [];
+    for (let i = 0; i < 90; i++) { const x = (rng() - 0.5) * 90, z = 9 + rng() * 34, h = this.y(x, z); if (h < -1.1 && h > -6) c.push({ x, y: h - 0.05, z, s: 0.5 + rng() * 1.1, r: rng() * 6.28 }); }
+    this.scatterProp('coral_reef', c, { cell: 60, vary: 0.5, reflect: false });
   }
+
+  // ───── Đá, gỗ chìm, cây cỏ ─────
+  private placeRocks(rng: Rng) {
+    const L = this.look;
+    for (let i = 0, n = 0; i < L.rocks * 6 && n < L.rocks; i++) {
+      const x = (rng() - 0.5) * 100, z = -24 + rng() * 34, y = this.y(x, z);
+      if (y < -0.9 || !this.open(x, z, 1.6)) continue;
+      const H = 0.7 + rng() * rng() * 2.4, r = this.prop(L.rockKeys[i % L.rockKeys.length], H, x, y - H * 0.14, z, rng() * 6.28);
+      if (!r) continue;
+      n++;
+      const top = y + H * 0.72, w = Math.min(r.halfW, r.halfD);
+      if (H < 2.1) this.plat(x, z, w * 1.5, w * 1.5, top);
+      this.solid(x, z, w * 0.85, y - 1, top);
+    }
+    for (let i = 0; i < 3 && L.treeCount > 20; i++) { const x = (rng() - 0.5) * 60, z = -9 - rng() * 14; if (this.open(x, z, 1)) { this.prop('stump', 0.6 + rng() * 0.3, x, this.y(x, z) - 0.05, z, rng() * 6.28); } }
+  }
+  private placeSnags(rng: Rng) {
+    if (this.biomeId === 'OffshorePelagic') return;
+    for (let i = 0; i < 11; i++) {
+      const x = (rng() - 0.5) * 80, z = 13 + rng() * 46, y = this.y(x, z);
+      if (y > -0.8) continue;
+      this.submergedSnags.push(new THREE.Vector3(x, y + 0.6, z));
+      const wood = this.look.treeCount > 20 && i % 3 !== 2, key = wood ? (i % 2 ? 'dead_trunk' : 'dead_trunk_02') : this.look.rockKeys[0];
+      // Vài thân cây chết nhô khỏi mặt nước để thấy được chỗ cá núp
+      if (key) this.prop(key, wood ? Math.min(2.6, -y * (i % 4 === 0 ? 1.25 : 0.55) + 0.3) : Math.min(2.2, -y * 0.5), x, y - 0.12, z, rng() * 6.28, false);
+    }
+  }
+  private plant(kind: TreeKind, v: number, far: boolean): PlantDef { const k = `${kind}${v}${far}`; let d = this.treeCache.get(k); if (!d) this.treeCache.set(k, (d = makeTree(kind, v * 101 + 7, far))); return d; }
+  private trees(kind: TreeKind, items: Placement[], variants: number, near: boolean, size = near ? 34 : 130, reflect = true) {
+    for (let v = 0; v < variants; v++) {
+      const list = items.filter((_, i) => i % variants === v), d = this.plant(kind, v, !near && kind !== 'bush' || size >= 100);
+      if (!list.length) continue;
+      if (d.wood) { let m = this.leafMats.get('bark' + d.bark); if (!m) { m = this.barkMat.clone(); (m as THREE.MeshStandardMaterial).vertexColors = false; (m as THREE.MeshStandardMaterial).color.setHex(d.bark).multiplyScalar(1.5); this.leafMats.set('bark' + d.bark, m); } scatter(this.worldGroup, d.wood, m, list, { cell: size, shadow: near, reflect }); }
+      if (d.leaf) { const lk = d.leafKind + d.leafColor; let m = this.leafMats.get(lk); if (!m) this.leafMats.set(lk, (m = foliageMaterial(d.leafKind, d.leafColor, d.sway))); scatter(this.worldGroup, d.leaf, m, list, { cell: size, shadow: near, vary: 0.45, reflect }); }
+      if (near) for (const p of list) if (Math.abs(p.x) < 66 && p.z > -44 && d.trunkR > 0) this.solid(p.x, p.z, Math.max(0.16, d.trunkR * p.s), p.y - 1, p.y + d.height * p.s * (kind === 'bamboo' ? 0.7 : 0.55));
+    }
+  }
+  private bushesAt(items: Placement[], near: boolean) { this.trees('bush', items, 3, false, near ? 34 : 130, !near); if (near) for (const p of items) this.solid(p.x, p.z, 0.62 * p.s, p.y - 0.5, p.y + 1.02 * p.s, true); }
+
+  private placePlants(rng: Rng) {
+    const L = this.look, total = L.trees.reduce((a, t) => a + t[1], 0), by = new Map<TreeKind, Placement[]>();
+    const put = (k: TreeKind, p: Placement) => { (by.get(k) ?? by.set(k, []).get(k)!).push(p); };
+    for (let i = 0, n = 0; i < L.treeCount * 9 && n < L.treeCount; i++) {
+      const wide = n > L.treeCount * 0.45, x = (rng() - 0.5) * (wide ? 150 : 84), z = -3 - Math.pow(rng(), 0.8) * (wide ? 62 : 34), y = this.y(x, z);
+      if (y < 0.35 || y > 34 || !this.open(x, z, 1.4) || (Math.abs(x) < 7 && z > -13)) continue;
+      const slope = Math.abs(this.y(x + 1, z) - y) + Math.abs(this.y(x, z + 1) - y);
+      if (slope > (this.biomeId === 'AlpineMountainStream' || this.biomeId === 'NordicFjord' ? 2.6 : 1.7)) continue;
+      let t = rng() * total, kind = L.trees[0][0];
+      for (const [k, w] of L.trees) if ((t -= w) <= 0) { kind = k; break; }
+      if ([...by.values()].some(l => l.some(p => Math.hypot(p.x - x, p.z - z) < 1.9))) continue;
+      put(kind, { x, y: y - 0.05, z, s: 0.8 + rng() * 0.5, r: rng() * 6.28 }); n++;
+    }
+    for (const [k, list] of by) this.trees(k, list, list.length > 5 ? 3 : 2, true);
+
+    // Rừng trên đồi và hai bên bờ xa
+    const farBy = new Map<TreeKind, Placement[]>();
+    if (L.far.length) for (let i = 0; i < 2600; i++) {
+      const side = i % 3 === 0, x = side ? (rng() < 0.5 ? -1 : 1) * (72 + rng() * 210) : (rng() - 0.5) * 460, z = side ? -90 + rng() * 260 : 130 + rng() * 210, y = analyticHeight(this.biomeId, x, z, this.seed, L.depth);
+      if (y < 0.6 || y > 75) continue;
+      const slope = Math.abs(analyticHeight(this.biomeId, x + 2, z, this.seed, L.depth) - y) / 2;
+      if (slope > 1.15) continue;
+      const k = L.far[Math.floor(rng() * L.far.length)];
+      (farBy.get(k) ?? farBy.set(k, []).get(k)!).push({ x, y: y - 0.2, z, s: 1 + rng() * 0.6, r: rng() * 6.28 });
+    }
+    for (const [k, list] of farBy) this.trees(k, list.slice(0, 620), 2, false);
+
+    const B: Placement[] = [];
+    for (let i = 0; i < L.bushes * 5 && B.length < L.bushes; i++) {
+      const x = (rng() - 0.5) * 92, z = -1 - rng() * 26, y = this.y(x, z);
+      if (y < 0.25 || y > 14 || !this.open(x, z, 0.4) || (Math.abs(x) < 4.5 && z > -11)) continue;
+      const p = { x, y: y - 0.04, z, s: 0.8 + rng() * 0.6, r: rng() * 6.28 };
+      B.push(p);
+    }
+    this.bushesAt(B, true);
+    if (L.grass) {
+      const g: Placement[] = [], cx = this.spawnPoint.x;
+      for (let i = 0; i < L.grass * 3 && g.length < L.grass; i++) {
+        const u = Math.pow(rng(), 0.75) * 46, a = rng() * 6.28, x = cx + Math.cos(a) * u * 1.25, z = this.spawnPoint.z + Math.sin(a) * u * 0.85 - 3, y = this.y(x, z);
+        if (y < L.shoreTop * 0.55 || y > 16 || this.platformAt(x, z) > y || Math.abs(this.y(x + 1, z) - y) + Math.abs(this.y(x, z + 1) - y) > 0.9 || noise2(x * 0.3, z * 0.3) + noise2(x * 0.07, z * 0.07) < 0.62) continue;
+        g.push({ x, y: y - 0.03, z, s: 0.65 + rng() * 0.75, r: rng() * 6.28 });
+      }
+      this.grass('g', grassTuft(11, 0.36, 0.013, 0.24, 5), L.grassCol, 0.55, g, 17);
+    }
+    if (L.reeds) {
+      const g: Placement[] = [];
+      for (let i = 0; i < L.reeds * 14 && g.length < L.reeds; i++) { const x = (rng() - 0.5) * 118, z = -4 + rng() * 22, y = this.y(x, z); if (y < -0.75 || y > 0.12 || (Math.abs(x) < 7.5) || noise2(x * 0.11 + 9, z * 0.11) < 0.45 || this.platformAt(x, z) > 0) continue; g.push({ x, y: y - 0.05, z, s: 0.8 + rng() * 0.6, r: rng() * 6.28 }); }
+      this.grass('r', grassTuft(15, 1.75, 0.02, 0.34, 9), L.reedCol, 0.05, g, 34, true);
+      for (let i = 0; i < g.length; i += 2) this.solid(g[i].x, g[i].z, 0.5, g[i].y, g[i].y + 1.5, true);
+    }
+    if (L.clarityM > 2 && this.biomeId !== 'OffshorePelagic' && this.biomeId !== 'UrbanHarbor') { // rong dưới nước
+      const g: Placement[] = [];
+      for (let i = 0; i < 1500 && g.length < 420; i++) { const x = (rng() - 0.5) * 80, z = 1 + rng() * 30, y = this.y(x, z); if (y > -0.7 || y < -4.5 || noise2(x * 0.14, z * 0.14 + 3) < 0.52) continue; g.push({ x, y, z, s: 0.5 + rng() * 0.6 * Math.min(2, -y), r: rng() * 6.28 }); }
+      this.grass('w', grassTuft(12, 0.8, 0.02, 0.3, 21), 0x4f7038, 0.35, g, 50);
+    }
+  }
+  private grass(id: string, geo: THREE.BufferGeometry, color: number, sway: number, items: Placement[], cell: number, reflect = false) {
+    let m = this.leafMats.get('grass' + id + color);
+    if (!m) this.leafMats.set('grass' + id + color, (m = foliageMaterial('grass', color, sway)));
+    const before = this.worldGroup.children.length;
+    scatter(this.worldGroup, geo, m, items, { cell, vary: 0.4, reflect });
+    for (let i = before; i < this.worldGroup.children.length; i++) this.worldGroup.children[i].userData.own = true;
+  }
+
+  private routes() {
+    const P = (x: number, z: number) => new THREE.Vector3(x, this.sampleSurfaceWithRocks(x, z), z);
+    const R: Record<string, [number, number][][]> = {
+      OffshorePelagic: [[[-2.2, -10.6], [-2.4, -2], [-2.4, -10.6]]],
+      UrbanHarbor: [[[-32, -5], [-9, -5], [-9, -7.6], [-32, -7.6]], [[30, -5], [11, -5], [11, -7.6], [30, -7.6]]],
+      ArcticIceTundra: [[[-30, -2], [-14, -2], [-14, -7], [-30, -7]], [[30, -1], [16, -1], [16, -8], [30, -8]]]
+    };
+    const def: [number, number][][] = [[[-28, -5], [-11, -5], [-10, -12], [-27, -14]], [[26, -5], [13, -5], [12, -12], [27, -13]]];
+    // Đẩy điểm tuần khỏi nước và vật cản
+    this.patrolWaypoints = (R[this.biomeId] ?? def).map(r => r.map(([x, z]) => {
+      for (let i = 0; i < 24; i++) { const zz = z - i * 0.5, y = this.sampleSurfaceWithRocks(x, zz); if (y > 0.1 && !this.blocked(x, zz, y)) return P(x, zz); }
+      return P(x, z);
+    }));
+  }
+}
+
+function mergeWithColor(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const k: number[] = [], n: number[] = [], c: number[] = [];
+  for (const g0 of list) { const g = g0.index ? g0.toNonIndexed() : g0; k.push(...(g.attributes.position.array as Float32Array)); n.push(...(g.attributes.normal.array as Float32Array)); g0.dispose(); }
+  for (let i = 0; i < k.length / 3; i++) c.push(1, 1, 1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(k, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+  return g;
 }
