@@ -1,5 +1,14 @@
-/** Toàn bộ âm thanh tạo bằng Web Audio: tiếng máy, tiếng nước, nền gió/chim/dế và cảnh báo dây sắp đứt. */
+export type Shore = 'lap' | 'stream' | 'sea';
+type Bed = Shore | 'frogs' | 'dawn' | 'cicada';
+const BEDS: Bed[] = ['lap', 'stream', 'sea', 'frogs', 'dawn', 'cicada'];
+const SPLASHES = ['splash1', 'splash3', 'splash4', 'splash5', 'splash6'], PLOPS = ['splash2', 'splash7'];
+
+/** Nền thiên nhiên và tiếng nước là bản thu thật; tiếng máy, dây, bước chân, cảnh báo tạo bằng Web Audio. Bản thu chưa nạp xong thì dùng tiếng tổng hợp. */
 export class FishingAudioSynth {
+  private clips = new Map<string, AudioBuffer>();
+  private beds = new Map<Bed, GainNode>();
+  private shore: Shore = 'lap';
+  private lastSplash = '';
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private volume = 0.8;
@@ -39,7 +48,44 @@ export class FishingAudioSynth {
     this.dcOsc.start();
     this.water = this.bed(420, 0.9, 0.17);
     this.wind = this.bed(240, 0.5, 0.07);
+    void this.loadClips();
   }
+
+  public setShore(s: Shore) { this.shore = s; }
+
+  private async loadClips() {
+    await Promise.all([...BEDS, ...SPLASHES, ...PLOPS].map(async k => {
+      try {
+        const r = await fetch(`./assets/audio/${k}.webm`);
+        if (!r.ok) return;
+        const b = await this.ctx!.decodeAudioData(await r.arrayBuffer());
+        this.clips.set(k, b);
+        if ((BEDS as string[]).includes(k)) this.startBed(k as Bed, b);
+      } catch { /* thiếu bản thu thì vẫn còn tiếng tổng hợp */ }
+    }));
+  }
+  /** Trộn đuôi vào đầu bản thu để lặp mà không nghe thấy chỗ nối. */
+  private startBed(k: Bed, b: AudioBuffer) {
+    const c = this.ctx!, x = Math.floor(b.sampleRate * 1.6), n = b.length - x, o = c.createBuffer(b.numberOfChannels, n, b.sampleRate);
+    for (let ch = 0; ch < b.numberOfChannels; ch++) {
+      const s = b.getChannelData(ch), d = o.getChannelData(ch);
+      d.set(s.subarray(0, n));
+      for (let i = 0; i < x; i++) { const u = i / x; d[i] = s[i] * Math.sqrt(u) + s[n + i] * Math.sqrt(1 - u); }
+    }
+    const src = c.createBufferSource(), g = c.createGain();
+    src.buffer = o; src.loop = true; g.gain.value = 0;
+    src.connect(g); g.connect(this.master!); src.start(0, Math.random() * o.duration);
+    this.beds.set(k, g);
+  }
+  private clip(k: string, vol: number, rate: number): boolean {
+    const b = this.clips.get(k);
+    if (!b || !this.ctx || !this.master) return false;
+    const s = this.ctx.createBufferSource(), g = this.ctx.createGain();
+    s.buffer = b; s.playbackRate.value = rate; g.gain.value = vol;
+    s.connect(g); g.connect(this.master); s.start();
+    return true;
+  }
+  private pick(l: string[]) { let k = l[Math.floor(Math.random() * l.length)]; if (k === this.lastSplash) k = l[(l.indexOf(k) + 1) % l.length]; return (this.lastSplash = k); }
 
   /** Một lớp nhiễu nền lọc qua bandpass, cường độ dập dềnh chậm. */
   private bed(freq: number, q: number, lfoHz: number): GainNode {
@@ -74,17 +120,28 @@ export class FishingAudioSynth {
     s.start(t, Math.random() * 2, dur + 0.05);
   }
 
-  public updateAmbience(dt: number, wave: number, windMps: number, night01: number, life01: number) {
+  public updateAmbience(dt: number, wave: number, windMps: number, night01: number, life01: number, hush: boolean, hour: number, warm: boolean) {
     if (!this.ctx || !this.water || !this.wind) return;
+    if (hush) life01 = 0; // Ếch, dế, chim nín bặt khi có người tới gần: nghe thấy im là biết bảo vệ ở đâu đó.
     const t = this.ctx.currentTime;
-    this.water.gain.setTargetAtTime(0.05 + Math.min(0.24, wave * 1.1), t, 0.6);
+    const near = (h: number, w: number) => Math.max(0, 1 - Math.abs(hour - h) / w), real = this.beds.has(this.shore);
+    this.water.gain.setTargetAtTime((real ? 0.25 : 1) * (0.05 + Math.min(0.24, wave * 1.1)), t, 0.6);
     this.wind.gain.setTargetAtTime(Math.min(0.12, 0.012 * windMps), t, 0.8);
+    for (const [k, g] of this.beds) {
+      const v = k === this.shore ? 0.16 + Math.min(0.34, wave * 1.3)
+        : k === 'frogs' ? (warm ? 0.42 * night01 * life01 : 0)
+        : k === 'cicada' ? (warm ? 0.13 * near(13, 4) * life01 : 0)
+        : k === 'dawn' ? 0.4 * Math.max(near(6.5, 3.5), near(17, 2.5) * 0.7, 0.12 * (1 - night01)) * life01 : 0;
+      g.gain.setTargetAtTime(v, t, hush ? 0.25 : 1.4);
+    }
     this.birdT -= dt;
     if (this.birdT > 0 || life01 <= 0) return;
     if (night01 > 0.5) {
+      if (this.beds.has('frogs') && warm) { this.birdT = 2; return; }
       this.birdT = 0.45 + Math.random() * 1.5;
       for (let i = 0; i < 4; i++) this.tone('sine', 4300, 4200, 0.008 * life01, i * 0.045, 0.03);
-    } else {
+    } else if (this.beds.has('dawn')) this.birdT = 5;
+    else {
       this.birdT = 2.2 + Math.random() * 6;
       const f = 2100 + Math.random() * 1700, n = 2 + Math.floor(Math.random() * 4);
       for (let i = 0; i < n; i++) this.tone('sine', f * (1 + Math.random() * 0.25), f * (0.85 + Math.random() * 0.4), 0.014 * life01, i * (0.09 + Math.random() * 0.05), 0.075);
@@ -120,9 +177,22 @@ export class FishingAudioSynth {
   public silence() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    for (const g of [this.dcGain, this.water, this.wind]) g?.gain.setTargetAtTime(0, t, 0.1);
+    for (const g of [this.dcGain, this.water, this.wind, ...this.beds.values()]) g?.gain.setTargetAtTime(0, t, 0.1);
   }
-  public playSplash(intensity = 1) { this.burst(Math.min(0.22, 0.12 * intensity), 1500, 220, 0.24 + 0.1 * intensity); }
+  public playSplash(intensity = 1) {
+    const big = Math.min(1.8, intensity);
+    if (this.clip(this.pick(intensity < 0.55 ? PLOPS : SPLASHES), Math.min(0.75, 0.16 + 0.34 * big), (intensity < 0.55 ? 1.25 : 1.3 - 0.24 * big) * (0.94 + Math.random() * 0.12))) return;
+    this.burst(Math.min(0.22, 0.12 * intensity), 1500, 220, 0.24 + 0.1 * intensity); }
+  public playTwitch(surface: boolean) { this.burst(surface ? 0.07 : 0.025, surface ? 1100 : 600, 240, surface ? 0.13 : 0.08); if (surface) this.clip(this.pick(PLOPS), 0.22, 1.5 + Math.random() * 0.25); }
+  /** Nước xoáy khi cá áp sát mồi. */
+  public playSwirl(v = 1) { this.burst(0.09 * v, 420, 120, 0.5); }
+  public playHookset() { this.burst(0.1, 2600, 900, 0.07); this.tone('triangle', 190, 70, 0.16, 0, 0.16); }
+  /** Tiếng báo trước: sắp chạy = nước cuộn trầm, sắp lắc đầu = dây rung lách cách, sắp đổi hướng = dây rít nhẹ. */
+  public playTell(kind: 'run' | 'turn' | 'shake') {
+    if (kind === 'run') { this.burst(0.15, 260, 700, 0.55); this.tone('sine', 90, 150, 0.09, 0, 0.5); }
+    else if (kind === 'shake') for (let i = 0; i < 5; i++) this.tone('triangle', 520, 380, 0.06, i * 0.09, 0.05);
+    else this.tone('sine', 640, 900, 0.02, 0, 0.35);
+  }
   public playNibble() { this.tone('sine', 420, 300, 0.05, 0, 0.07); }
   public playBite() { this.tone('sine', 760, 1180, 0.13, 0, 0.12); this.tone('sine', 760, 1180, 0.13, 0.15, 0.14); }
   public playCounterSurgeAlert() { this.tone('sine', 880, 1320, 0.11, 0, 0.18); }

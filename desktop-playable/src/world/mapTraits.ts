@@ -44,7 +44,7 @@ const DRY = { grassCol: 0xb8a860, topTint: 0xd8c890 }, AUTUMN = { topTint: 0xd0b
 
 export const TRAITS: Record<string, MapTrait> = {
   // ───── Đồng bằng & hồ Đông Nam Á ─────
-  MAP_001: { note: 'Làng bè nuôi cá giữa lòng hồ, đập Trị An phía xa.', shape: { isles: [[-70, 118, 26, 9], [64, 128, 22, 7]] }, marks: s => { s.put(L.dam(150, 30), 20, 176, 0, { y: 0, clear: 90 }); s.sf(-22, 13, 2.2); } },
+  MAP_001: { note: 'Làng bè nuôi cá giữa lòng hồ, đập Trị An phía xa.', shape: { isles: [[-70, 118, 26, 9], [64, 128, 22, 7]] }, marks: s => { s.put(L.damTran(176, 21, 8), 14, 178, 0, { y: 0, clear: 92 }); s.sf(-22, 13, 2.2); } },
   MAP_002: { note: 'Sông rộng nước phù sa, cầu dây văng bắc qua, ghe chở trái cây.', look: { tint: 0x7a6238, clarityM: 1.4, trees: [['palm', 5], ['banana', 3], ['broad', 1]], far: ['palm', 'palm', 'broad'] }, shape: { width: 165 }, marks: s => { s.put(L.cauDayVang(260, 58), 10, 142, 0.12, { y: 0, clear: 4 }); s.boat('viet', -15, 20, 0.9); s.boat('ghe', 24, 48, -1.2, 0x3f7a4c); } },
   MAP_003: { note: 'Chợ nổi buổi sớm với hàng chục ghe xuồng và dãy nhà sàn.', look: { tint: 0x6a5a38, clarityM: 1.6, horizon: 0xe0d0b8 }, shape: { width: 118 }, bare: true, marks: s => { market(s); stiltRow(s, 6, 112, -50, 17); s.sf(-24, 11, 2.3); } },
   MAP_004: { note: 'Lòng hồ mênh mông dưới chân núi Bà Đen đứng một mình.', look: { ...DRY, trees: [['broad', 3], ['bamboo', 1]], treeCount: 24, tint: 0x4a6a58 }, shape: { width: 260 }, marks: s => { s.put(L.nui(150, 118, { base: 0x4f6e40, tint: 0x6f7f5a, seed: 4, dome: true }), 70, 390, 0, { y: 0 }); s.boat('viet', -16, 26, 1.2); } },

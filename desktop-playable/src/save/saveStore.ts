@@ -27,7 +27,10 @@ export interface SaveData {
   ownedLures: string[];
   slotLure: string[];
   lastMapId: string;
-  settings: { character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number };
+  /** Số lần đã chỉ từng thao tác, và số trận thua liền gần nhất. */
+  coach: Record<string, number>;
+  lossStreak: number;
+  settings: { character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; hintsAlways: boolean; juice: boolean };
 }
 
 const KEY = 'abyssal_horizon_save_v2';
@@ -37,8 +40,8 @@ export function freshSave(): SaveData {
   return {
     version: 2, cashVnd: 1500000, xp: 0, level: 1, totalCaught: 0, visitedMaps: ['MAP_001'], questDay: '', quests: [],
     records: {}, basket: [], upgrades: { rod: [0, 0, 0, 0], reel: [0, 0, 0, 0], line: [0, 0, 0, 0] },
-    ownedLures: [], slotLure: ['', '', '', ''], lastMapId: 'MAP_001',
-    settings: { character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8 }
+    ownedLures: [], slotLure: ['', '', '', ''], lastMapId: 'MAP_001', coach: {}, lossStreak: 0,
+    settings: { character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8, hintsAlways: false, juice: true }
   };
 }
 
@@ -67,6 +70,8 @@ export function parseSave(raw: string | null): SaveData {
     ownedLures: Array.isArray(p.ownedLures) ? p.ownedLures : [],
     slotLure: Array.isArray(p.slotLure) && p.slotLure.length === 4 ? p.slotLure : base.slotLure,
     lastMapId: typeof p.lastMapId === 'string' ? p.lastMapId : base.lastMapId,
+    coach: Object.fromEntries(Object.entries(p.coach && typeof p.coach === 'object' ? p.coach : {}).filter(([, v]) => typeof v === 'number' && Number.isFinite(v))),
+    lossStreak: Math.max(0, num(p.lossStreak, 0)),
     settings: { ...base.settings, ...(p.settings ?? {}) }
   };
 }

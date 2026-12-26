@@ -5,11 +5,14 @@ import { computeLineVisibility, FishingPhysicsEngine } from '../physics/fishingP
 import { BODIES, BodyKey, bodyOf } from '../fish/fishBodies';
 import { FishBatch, fishKeyOf, fishVisual, RareMorph } from '../fish/fishMesh';
 import { fishPullKg } from '../physics/fightSim';
+import { rhythmFor, Rhythm } from '../physics/lureRhythm';
 import { EcoWeatherEngine } from './weather';
 
 export { EcoWeatherEngine } from './weather';
 export type { RareMorph } from '../fish/fishMesh';
-export type HeroState = 'Patrol' | 'Approach' | 'Nibble' | 'Strike' | 'HookedFight';
+/** Patrol → Notice (quay đầu) → Follow (bám sau mồi) → Inspect (ngắm sát) → Commit/Nibble → Strike, hoặc bỏ đi giữa chừng. */
+export type HeroState = 'Patrol' | 'Notice' | 'Follow' | 'Inspect' | 'Nibble' | 'Commit' | 'Strike' | 'HookedFight';
+export type RefuseWhy = 'overwork' | 'wrong' | 'bored' | 'shore';
 
 export interface AmbientFish {
   id: number;
@@ -29,6 +32,10 @@ export interface AmbientFish {
   body: BodyKey;
   batch: string;
   slot: number;
+  refusals: number;
+  /** Vừa bỏ mồi nhưng còn quanh quẩn: giây còn lại và chỗ lượn. */
+  lingerT: number;
+  lingerAt: THREE.Vector3;
 }
 
 export interface CatchRecord {
@@ -73,6 +80,17 @@ export class TwoTierFishSystem {
   private hero: AmbientFish | null = null;
   private timer = 0;
   private nibblesLeft = 0;
+  /** Mức hứng thú 0..1 của con đang theo mồi: tăng khi rê đúng nhịp nó thích, giảm khi rê sai. */
+  public interest01 = 0;
+  public get heroRhythm(): Rhythm { return rhythmFor(this.heroSpecies?.fightArchetype ?? '', this.physics.active.lure.lureType); }
+  public get heroLengthM() { return this.hero?.lengthM ?? 0; }
+  public get heroHeading() { return this.hero?.heading ?? 0; }
+  public get following() { return this.hasHero && (this.heroState === 'Follow' || this.heroState === 'Inspect' || this.heroState === 'Commit' || this.heroState === 'Notice'); }
+  private overT = 0;
+  private wakeT = 0;
+  private followSec = 0;
+  public onRefuse?: (why: RefuseWhy, rhythm: Rhythm) => void;
+  public onFollow?: () => void;
   private jumpTimer = 9;
   private riseTimer = 1;
   private mapName = '';
@@ -135,7 +153,7 @@ export class TwoTierFishSystem {
         id: i, species: sp, pos: new THREE.Vector3(x, -depth, z),
         vel: new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading)),
         weightKg, lengthM, morph: this.rollMorph(sp), phase: Math.random() * 6.28, preferredDepthM: depth,
-        promoted: false, pressureMemory: 0, jumpT: 0, heading, pitch: 0, body, batch: fishKeyOf(sp), slot: 0
+        promoted: false, pressureMemory: 0, jumpT: 0, heading, pitch: 0, body, batch: fishKeyOf(sp), slot: 0, refusals: 0, lingerT: 0, lingerAt: new THREE.Vector3()
       };
       this.ambientFish.push(f);
       const list = perBody.get(f.batch) ?? [];
@@ -159,9 +177,14 @@ export class TwoTierFishSystem {
     for (const f of this.ambientFish) {
       if (f.promoted) continue;
       f.pressureMemory = Math.max(0, f.pressureMemory - 0.015 * dt);
+      f.lingerT = Math.max(0, f.lingerT - dt);
       const cruise = 0.35 + 0.55 * Math.sqrt(f.lengthM);
       let speed = cruise * (0.75 + 0.35 * Math.sin(elapsed * 0.37 + f.phase));
       let turn = Math.sin(elapsed * 0.31 + f.phase * 3) * 0.5;
+      if (f.lingerT > 0) { // lượn vòng quanh chỗ vừa bỏ mồi, chờ cơ hội thứ hai
+        const lx = f.lingerAt.x - f.pos.x, lz = f.lingerAt.z - f.pos.z;
+        if (lx * lx + lz * lz > 9) turn = this.steer(f.heading, Math.atan2(lx, lz)) * 2;
+      }
 
       const dxA = f.pos.x - anglerPos.x, dzA = f.pos.z - anglerPos.z;
       if (dxA * dxA + dzA * dzA < scare * scare) {
@@ -204,7 +227,7 @@ export class TwoTierFishSystem {
     }
 
     this.tickSurface(dt);
-    if (this.hasHero) this.tickHero(dt, anglerPos, noiseRadius);
+    if (this.hasHero) this.tickHero(dt, anglerPos, noiseRadius, bed);
     else if (this.physics.phase === 'LureInWater') this.tickInterest(dt, bed);
     this.writeMatrices(elapsed);
   }
@@ -230,6 +253,7 @@ export class TwoTierFishSystem {
     const lure = this.physics.active.lure, lp = this.physics.lurePos;
     const d = Math.hypot(f.pos.x - lp.x, f.pos.z - lp.z);
     if (d > 24 || f.pressureMemory > 0.75) return 0;
+    const again = f.lingerT > 0 ? 2.2 : 1;
     const act = this.eco.activityMultiplier(f.species, -f.pos.y);
     const match = f.species.preferredLures.includes(lure.lureType) ? 1.5 : 0.55;
     const wantD = Math.min(lureDepth(lure.column), -bed(lp.x, lp.z));
@@ -240,16 +264,18 @@ export class TwoTierFishSystem {
     // Mồi nhỏ, dây nhỏ ít gọi được cá quá sức bộ cần.
     const over = fishPullKg(f.weightKg) / this.physics.active.line.breakingKg;
     const size = over > 0.9 ? Math.max(0.12, 1 - (over - 0.9) * 1.6) : 1;
-    return act * match * depth * show * size * (1.15 - vis * f.species.sensory.vision * 0.35) * (1 - d / 30);
+    return again * act * match * depth * show * size * (1.15 - vis * f.species.sensory.vision * 0.35) * (1 - d / 30);
   }
 
   private tickInterest(dt: number, bed: BedFn) {
     let sum = 0, best = 0;
     const qs: number[] = [];
-    for (const f of this.ambientFish) { const q = f.jumpT > 0 ? 0 : this.interestOf(f, bed); qs.push(q); sum += q; best = Math.max(best, q); }
+    const idle = this.physics.motion.isIdle, over = this.physics.motion.overwork01;
+    // Để mồi nằm yên vẫn có cá tới, nhưng chậm hơn và thường là cá nhỏ.
+    for (const f of this.ambientFish) { const q = f.jumpT > 0 ? 0 : this.interestOf(f, bed) * (idle ? 1 / (1 + f.weightKg * 0.12) : 1); qs.push(q); sum += q; best = Math.max(best, q); }
     if (sum <= 0) return;
-    // Rủi ro theo giây: chờ trung vị ~6 s khi hợp mồi, ~15 s khi sai mồi.
-    const rate = 0.03 + 0.1 * Math.min(1.5, best);
+    // Rủi ro theo giây: chờ trung vị ~9 s khi hợp mồi, ~20 s khi sai mồi.
+    const rate = (0.035 + 0.085 * Math.min(1.5, best)) * (1 - over * 0.8);
     if (Math.random() > rate * dt) return;
     let r = Math.random() * qs.reduce((a, q) => a + q * q, 0);
     for (let i = 0; i < qs.length; i++) {
@@ -263,7 +289,10 @@ export class TwoTierFishSystem {
     f.promoted = true;
     this.hasHero = true;
     this.heroSpecies = f.species;
-    this.heroState = 'Approach';
+    this.heroState = 'Notice';
+    this.interest01 = 0.3 + 0.08 * Math.random() + (f.lingerT > 0 ? 0.12 : 0);
+    this.overT = this.followSec = 0;
+    f.lingerT = 0;
     this.heroPos.copy(f.pos);
     this.heroVel.copy(f.vel);
     this.heroWeightKg = f.weightKg;
@@ -272,7 +301,7 @@ export class TwoTierFishSystem {
     this.nibblesLeft = Math.floor(Math.random() * 3) + (f.species.fightArchetype === 'BottomRoller' ? 1 : 0);
   }
 
-  private tickHero(dt: number, anglerPos: THREE.Vector3, noiseRadius: number) {
+  private tickHero(dt: number, anglerPos: THREE.Vector3, noiseRadius: number, bed: BedFn) {
     const f = this.hero!, lure = this.physics.lurePos, phase = this.physics.phase;
     this.timer += dt;
 
@@ -295,7 +324,7 @@ export class TwoTierFishSystem {
     }
 
     if (phase !== 'LureInWater' && phase !== 'BiteWindow') { this.release(false); return; }
-    if (this.heroState !== 'Strike' && this.heroPos.distanceTo(anglerPos) < noiseRadius * 0.7) {
+    if (this.heroState !== 'Strike' && this.heroState !== 'Commit' && this.heroPos.distanceTo(anglerPos) < noiseRadius * 0.7) {
       this.onEvent?.(`${f.species.commonNameVI} giật mình vì tiếng bước chân! Cúi [C] để đi êm hơn.`, 'warn');
       this.release(true);
       return;
@@ -305,10 +334,14 @@ export class TwoTierFishSystem {
     const dist = _v.length();
     f.heading += this.steer(f.heading, Math.atan2(_v.x, _v.z)) * Math.min(1, 5 * dt);
     let speed = 0;
-    if (this.heroState === 'Approach') {
-      speed = Math.min(3.4, 0.5 + dist * 0.6 + f.lengthM * 0.4);
-      if (dist < 0.35 + f.lengthM * 0.5) { this.heroState = 'Nibble'; this.timer = 0; }
-      else if (this.timer > 14) { this.release(false); return; }
+    if (this.heroState === 'Notice') {
+      if (this.timer > 0.6) { this.heroState = 'Follow'; this.timer = 0; this.onFollow?.(); }
+    } else if (this.heroState === 'Follow' || this.heroState === 'Inspect') {
+      this.tickFollow(dt, f, lure, anglerPos, bed);
+      return;
+    } else if (this.heroState === 'Commit') {
+      speed = 5 + f.lengthM * 2;
+      if (dist < 0.3 + f.lengthM * 0.35 || this.timer > 0.6) { this.strike(f, lure); return; }
     } else if (this.heroState === 'Nibble') {
       // Lượn quanh rồi rỉa 0–3 lần trước khi táp thật.
       speed = dist > 0.3 + f.lengthM * 0.5 ? 1.1 : 0.05;
@@ -317,11 +350,7 @@ export class TwoTierFishSystem {
         if (this.nibblesLeft-- > 0) {
           this.physics.notifyNibble();
           this.onRise?.(lure, 0.3);
-        } else {
-          this.heroState = 'Strike';
-          this.physics.notifyFishBite(this.heroPos, f.weightKg, f.species.fightArchetype, this.biteWindow(f));
-          if (lure.y > -0.6) this.onSplash?.(lure, 0.9 + Math.min(1, f.lengthM));
-        }
+        } else { this.strike(f, lure); return; }
       }
     } else if (this.heroState === 'Strike') {
       this.heroPos.lerp(lure, Math.min(1, 6 * dt));
@@ -333,6 +362,81 @@ export class TwoTierFishSystem {
     f.pitch += (Math.max(-0.7, Math.min(0.7, Math.atan2(_v.y, Math.max(0.6, Math.hypot(_v.x, _v.z))))) - f.pitch) * Math.min(1, 4 * dt);
     f.phase += dt * (5 + speed * 4);
     this.syncHero();
+  }
+
+  private strike(f: AmbientFish, lure: THREE.Vector3) {
+    this.heroState = 'Strike';
+    this.physics.notifyFishBite(this.heroPos, f.weightKg, f.species.fightArchetype, this.biteWindow(f));
+    if (lure.y > -0.6) this.onSplash?.(lure, 0.9 + Math.min(1, f.lengthM));
+    this.syncHero();
+  }
+
+  /** Cá bám sau mồi. Người chơi làm nó thích hơn hoặc chê đi bằng chính nhịp tay của mình. */
+  private tickFollow(dt: number, f: AmbientFish, lure: THREE.Vector3, anglerPos: THREE.Vector3, bed: BedFn) {
+    const m = this.physics.motion, want = this.heroRhythm, inspecting = this.heroState === 'Inspect';
+    this.followSec += dt;
+    const match = f.species.preferredLures.includes(this.physics.active.lure.lureType) ? 1 : 0.72;
+    const s = Math.max(m.score(want), 0.45 * this.physics.presentationScore01), over = m.overwork01;
+    let d: number;
+    if (over > 0.05) d = -0.42 * over;
+    else if (inspecting && m.pauseSec > 0.25 && m.pauseSec < 3) d = 0.32;   // đang ngắm mà mồi khựng lại: khó cưỡng
+    else if (want !== 'still' && m.isIdle) d = 0.035;
+    else d = (s - 0.27) * 0.23 * (s > 0.27 ? match : 1);
+    this.interest01 = Math.max(0, Math.min(1, this.interest01 + d * dt));
+
+    this.overT = over > 0.85 ? this.overT + dt : 0;
+    if (inspecting && m.recentTwitches(0.7) >= 3) { this.refuse(f, 'overwork'); return; }
+    if (this.interest01 <= 0.03 || this.overT > 1.1) { this.refuse(f, over > 0.3 ? 'overwork' : 'wrong'); return; }
+    if (this.followSec > 55 || (inspecting && this.timer > 7)) { this.refuse(f, 'bored'); return; }
+    if (this.followSec > 1.5 && (Math.hypot(lure.x - anglerPos.x, lure.z - anglerPos.z) < 4.2 || bed(lure.x, lure.z) > -0.3 - f.lengthM * 0.15)) { this.refuse(f, 'shore'); return; }
+
+    // Đứng sau mồi, phía xa người câu; càng thích càng sát.
+    const ox = lure.x - anglerPos.x, oz = lure.z - anglerPos.z, ol = Math.max(0.1, Math.hypot(ox, oz));
+    const gap = (inspecting ? 0.28 : THREE.MathUtils.lerp(2.1, 0.9, this.interest01)) + f.lengthM * 0.5;
+    const sway = Math.sin(this.followSec * 1.3 + f.id) * (inspecting ? 0.12 : 0.55);
+    const tx = lure.x + (ox / ol) * gap - (oz / ol) * sway, tz = lure.z + (oz / ol) * gap + (ox / ol) * sway;
+    const by = bed(this.heroPos.x, this.heroPos.z);
+    const ty = Math.max(by + 0.12 + f.lengthM * 0.14, Math.min(-0.16 - f.lengthM * 0.12, lure.y - 0.08));
+    const dx = tx - this.heroPos.x, dz = tz - this.heroPos.z, far = Math.hypot(dx, dz);
+    const sp = Math.min(4.2, far * 1.9), k = Math.min(1, 5 * dt);
+    this.heroVel.x += ((far > 0.02 ? (dx / far) * sp : 0) - this.heroVel.x) * k;
+    this.heroVel.z += ((far > 0.02 ? (dz / far) * sp : 0) - this.heroVel.z) * k;
+    this.heroPos.x += this.heroVel.x * dt; this.heroPos.z += this.heroVel.z * dt;
+    const y0 = this.heroPos.y;
+    this.heroPos.y += (ty - this.heroPos.y) * Math.min(1, 1.3 * dt);
+    const v = Math.hypot(this.heroVel.x, this.heroVel.z);
+    f.vel.set(this.heroVel.x, 0, this.heroVel.z);
+    f.pitch += (THREE.MathUtils.clamp((this.heroPos.y - y0) / Math.max(1e-3, dt) * 0.5, -0.6, 0.6) - f.pitch) * Math.min(1, 4 * dt);
+    f.phase += dt * (3.5 + v * 5 / Math.max(0.3, f.lengthM) + this.interest01 * 4);
+
+    // Nước đục nên phải có dấu trên mặt: vệt gợn khi cá nổi, bong bóng khi cá đi sát đáy.
+    if ((this.wakeT -= dt) <= 0) {
+      const shallow = this.heroPos.y > -1.4;
+      this.wakeT = shallow ? 0.42 : 1.1;
+      if (far < 6) this.onRise?.(this.heroPos, shallow ? 0.22 + f.lengthM * 0.3 : 0.12);
+    }
+    const near = Math.hypot(lure.x - this.heroPos.x, lure.z - this.heroPos.z) < 1.5 + f.lengthM * 0.6;
+    if (!inspecting && this.interest01 > 0.72 && near) { this.heroState = 'Inspect'; this.timer = 0; }
+    else if (inspecting) {
+      if (this.interest01 < 0.5) { this.heroState = 'Follow'; }
+      else if (this.timer > 0.7 && this.interest01 > 0.9) {
+        this.timer = 0;
+        this.heroState = want === 'still' ? 'Nibble' : 'Commit';
+      }
+    }
+    this.syncHero();
+  }
+
+  private refuse(f: AmbientFish, why: RefuseWhy) {
+    this.onRefuse?.(why, this.heroRhythm);
+    if (this.heroPos.y > -1.6) this.onSplash?.(this.heroPos, 0.35 + Math.min(0.5, f.lengthM * 0.3));
+    f.refusals++;
+    const again = f.refusals < 2 && why !== 'shore';
+    f.lingerAt.copy(this.heroPos);
+    this.release(!again);
+    if (again) f.lingerT = 11; else f.refusals = 0;
+    // quẫy đuôi phóng đi một đoạn rồi mới chậm lại
+    f.vel.set(Math.sin(f.heading) * 3.2, 0, Math.cos(f.heading) * 3.2);
   }
 
   /** Cá dạn để lâu, cá nhanh và nhỏ nhả nhanh. */

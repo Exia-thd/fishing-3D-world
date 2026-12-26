@@ -27,6 +27,10 @@ export interface FightWorld {
   snags: THREE.Vector3[];
 }
 
+/** Dấu hiệu báo trước: sắp phóng chạy, sắp đổi hướng, sắp lắc đầu. */
+export type FightTell = 'run' | 'turn' | 'shake';
+const TELL_SEC = 0.7;
+
 export type FightEnd = 'none' | 'snapped' | 'spooled' | 'spit';
 
 export const FISH_SPEED = 3.4;
@@ -62,7 +66,14 @@ export class FightSim {
   onHeadshake?: () => void;
   onJump?: () => void;
   onMissedShake?: () => void;
+  onTell?: (kind: FightTell, lateral: number) => void;
+  /** Giây còn lại của dấu hiệu đang diễn ra (cần rung, nước sôi). */
+  tellT = 0;
+  tellKind: FightTell | null = null;
 
+  private queued: { stage: FightStage; stageT: number; lateral: number } | null = null;
+  private queuedFlip = false; // giữ dạng "đổi hay không", vì vật cản có thể bẻ hướng cá giữa chừng
+  private shakeTold = false;
   private stageT = 0;
   private shakeCd = 3;
   private spike = 0;
@@ -81,23 +92,25 @@ export class FightSim {
     this.lateral = rng() < 0.5 ? -1 : 1;
   }
 
-  private nextStage() {
+  private pickNext(): { stage: FightStage; stageT: number; lateral: number } {
     const s = this.stamina01;
     const r = this.rng();
-    if (this.rng() < 0.55) this.lateral *= -1;
-    if (s < 0.12) { this.stage = 'Tired'; this.stageT = 4; return; }
+    const lateral = this.rng() < 0.55 ? -this.lateral : this.lateral;
+    if (s < 0.12) return { stage: 'Tired', stageT: 4, lateral };
     const sprinter = this.archetype === 'PelagicSprinter';
+    let stage: FightStage;
     if (this.stage === 'Run') {
-      this.stage = r < 0.75 - s * 0.25 ? 'Tired' : 'Struggle';
-      this.stageT = this.stage === 'Tired' ? 1.8 + (1 - s) * 2.6 : 2 + r * 2;
-    } else if (this.stage === 'Struggle') {
-      this.stage = r < 0.35 + s * 0.35 ? 'Run' : 'Tired';
-      this.stageT = this.stage === 'Run' ? (sprinter ? 2.6 : 1.3) + s * 1.8 : 1.6 + (1 - s) * 2.4;
-    } else {
-      this.stage = r < 0.30 + s * 0.3 ? 'Run' : 'Struggle';
-      this.stageT = this.stage === 'Run' ? (sprinter ? 2.4 : 1.2) + s * 1.6 : 1.8 + r * 1.8;
+      stage = r < 0.75 - s * 0.25 ? 'Tired' : 'Struggle';
+      return { stage, lateral, stageT: stage === 'Tired' ? 1.8 + (1 - s) * 2.6 : 2 + r * 2 };
     }
+    if (this.stage === 'Struggle') {
+      stage = r < 0.35 + s * 0.35 ? 'Run' : 'Tired';
+      return { stage, lateral, stageT: stage === 'Run' ? (sprinter ? 2.6 : 1.3) + s * 1.8 : 1.6 + (1 - s) * 2.4 };
+    }
+    stage = r < 0.30 + s * 0.3 ? 'Run' : 'Struggle';
+    return { stage, lateral, stageT: stage === 'Run' ? (sprinter ? 2.4 : 1.2) + s * 1.6 : 1.8 + r * 1.8 };
   }
+  private tell(kind: FightTell, lateral: number) { this.tellKind = kind; this.tellT = TELL_SEC; this.onTell?.(kind, lateral); }
 
   /** Người chơi bấm E đúng lúc cá lắc đầu. */
   bow(): boolean {
@@ -112,7 +125,15 @@ export class FightSim {
     if (this.end !== 'none') return this.end;
     this.elapsed += dt;
     this.stageT -= dt;
-    if (this.stageT <= 0) this.nextStage();
+    if (this.tellT > 0 && (this.tellT -= dt) <= 0) this.tellKind = null;
+    // Chọn trước hành động kế tiếp để cá kịp ra dấu, người chơi kịp đọc.
+    if (!this.queued && this.stageT <= TELL_SEC) {
+      this.queued = this.pickNext();
+      this.queuedFlip = this.queued.lateral !== this.lateral;
+      if (this.queued.stage === 'Run') this.tell('run', this.queued.lateral);
+      else if (this.queued.stage === 'Struggle' && this.queued.lateral !== this.lateral) this.tell('turn', this.queued.lateral);
+    }
+    if (this.stageT <= 0 && this.queued) { ({ stage: this.stage, stageT: this.stageT } = this.queued); if (this.queuedFlip) this.lateral *= -1; this.queued = null; }
 
     const dx = this.pos.x - angler.x, dz = this.pos.z - angler.z;
     const hd = Math.max(0.01, Math.hypot(dx, dz));
@@ -161,7 +182,12 @@ export class FightSim {
         const risk = (1 - tackle.hookHold01) * (0.5 + 0.6 * looseness) * (1.15 - tackle.cushion01 * 0.7);
         if (this.rng() < risk) return (this.end = 'spit');
       }
-    } else if (this.shakeCd <= 0 && s > 0.15 && this.stage !== 'Tired') {
+    } else if (s > 0.15 && this.stage !== 'Tired' && !this.shakeTold && this.shakeCd <= TELL_SEC) {
+      this.shakeTold = true;
+      this.shakeCd = TELL_SEC;
+      this.tell('shake', this.lateral);
+    } else if (this.shakeCd <= 0 && this.shakeTold) {
+      this.shakeTold = false;
       const jumper = arch === 'HeadshakeJumper' || arch === 'Tailwalker';
       this.shakeCd = (jumper ? 5 : 9) + this.rng() * (jumper ? 4 : 6);
       this.headshake = true;
@@ -183,10 +209,10 @@ export class FightSim {
       this.slackSec += dt;
     } else {
       this.slackSec = 0;
-      // T cần để kéo cá vào với tốc độ máy; vượt côn thì côn trượt.
+      // Cá đã kiệt thì lật bụng, trôi vào nhẹ hẳn. T cần để kéo cá vào với tốc độ máy; vượt côn thì côn trượt.
       const need = thrust + (reel / FISH_SPEED) * pull * 0.55;
       T = Math.min(need, hold);
-      vOut = clamp((FISH_SPEED * (thrust - T)) / (pull * (thrust > T ? 1 : 0.55)), -Math.max(reel, 0), FISH_SPEED * 1.4);
+      vOut = clamp((FISH_SPEED * (thrust - T)) / (pull * (thrust > T ? 1 : 0.55 * clamp(s / 0.12, 0.3, 1))), -Math.max(reel, 0), FISH_SPEED * 1.4);
       if (T < hold && !input.reeling) vOut = 0;
     }
 
@@ -213,14 +239,15 @@ export class FightSim {
     const bed = world.bedHeight(nx, nz);
     const deepest = Math.min(-0.2, bed + 0.3);
     const lift = hd < 12 ? 1 - hd / 12 : 0;
-    const targetY = clamp(wantY * (1 - lift) - 0.3 * lift, deepest, -0.2);
+    const rising = this.tellKind === 'shake';
+    const targetY = clamp(rising ? -0.2 : wantY * (1 - lift) - 0.3 * lift, deepest, -0.2);
     if (this.jumpT > 0) {
       this.jumpT -= dt;
       const dur = arch === 'Tailwalker' ? 1.15 : 0.85;
       this.jumpY = Math.sin(clamp(this.jumpT / dur, 0, 1) * Math.PI) * 1.5;
       this.vel.y = Math.cos((1 - this.jumpT / dur) * Math.PI) * 4;
     } else this.jumpY = 0;
-    this.pos.y += (targetY - this.pos.y) * Math.min(1, 1.4 * dt);
+    this.pos.y += (targetY - this.pos.y) * Math.min(1, (rising ? 5 : 1.4) * dt);
     this.pos.y = clamp(this.pos.y, deepest, -0.15);
 
     // 6. Dây luôn bám khoảng cách thật

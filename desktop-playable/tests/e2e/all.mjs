@@ -16,6 +16,7 @@ const run = ([f, ...a]) => new Promise(done => {
 const waves = [
   [['feel.mjs']],
   [['guards.mjs'], ['catch.mjs'], ['leak.mjs']],
+  [['rhythm.mjs'], ['fightcam.mjs']],
   [['maps.mjs', '1', '6']], [['maps.mjs', '2', '6']],
   [['maps.mjs', '3', '6']], [['maps.mjs', '4', '6']],
   [['maps.mjs', '5', '6']], [['maps.mjs', '6', '6']],

@@ -20,7 +20,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .purse b { font-size: 19px; color: var(--gold); font-variant-numeric: tabular-nums; } .purse span { display: block; font-size: 13px; }
 .lvl { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 5px 0 12px; font-size: 13px; }
 .lvl i { width: 90px; height: 4px; border-radius: 2px; background: rgba(0, 0, 0, .45); overflow: hidden; } .lvl u { height: 100%; background: var(--gold); }
-.sonar { display: none; background: var(--panel); border-radius: 8px; overflow: hidden; text-align: left; } .sonar.on { display: block; }
+.sonar { visibility: hidden; opacity: 0; transition: opacity .2s; background: var(--panel); border-radius: 8px; overflow: hidden; text-align: left; } .sonar.on { visibility: visible; opacity: 1; }
 .sonar canvas { display: block; width: 272px; height: 150px; }
 .sonar-row { display: flex; justify-content: space-between; padding: 5px 10px 0; font-size: 12px; font-weight: 600; }
 .keys { padding: 3px 10px 7px; font-size: 12px; color: var(--dim); } .keys kbd { margin: 0 3px 0 6px; } .keys kbd:first-child { margin-left: 0; }
@@ -53,6 +53,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .meter em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
 .fight-tip { margin-top: 8px; text-align: center; } .fight-tip.land { font-size: 18px; font-weight: 700; color: var(--gold); }
 
+.arc { position: absolute; bottom: 92px; left: 50%; translate: -50% 0; width: 260px; opacity: 0; transition: opacity .25s; } .arc.on { opacity: 1; }
+.arc path { fill: none; stroke: rgba(0, 0, 0, .4); stroke-width: 5; stroke-linecap: round; } .arc #h-arc-v { stroke: #dfe9df; stroke-width: 3.5; stroke-dasharray: 100; stroke-dashoffset: 100; }
+.bl, .br, .slots { opacity: 0; transition: opacity .3s; } .bl.show, .br.show, .slots.show { opacity: 1; }
 .bl { position: absolute; bottom: 20px; left: 22px; font-size: 13px; } .bl i { display: block; width: 180px; height: 5px; margin-top: 5px; border-radius: 3px; background: rgba(0, 0, 0, .45); overflow: hidden; opacity: 0; transition: opacity .3s; } .bl i.on { opacity: 1; } .bl u { height: 100%; background: var(--good); }
 .br { position: absolute; bottom: 20px; right: 22px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; } .br .bad { color: #ffab7a; font-weight: 600; }
 .bc { position: absolute; bottom: 18px; left: 50%; translate: -50% 0; text-align: center; }

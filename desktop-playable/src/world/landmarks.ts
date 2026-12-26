@@ -10,6 +10,35 @@ const windows = (k: Kit, w: number, h: number, z: number, cols: number, rows: nu
 const hip = (k: Kit, mat: 'thatch' | 'iron' | 'plain', w: number, h: number, y: number, col: number, d = w) => { const g = new THREE.ConeGeometry(0.7071, 1, 4, 1); g.rotateY(Math.PI / 4); g.scale(w, h, d); g.translate(0, y + h / 2, 0); k.add(g, mat, col); };
 
 // ───── Thuỷ điện, cầu ─────
+/** Đập tràn bê tông: trụ pin, cửa van cung, dốc nước, vệt ố, lan can và dãy đèn trên đỉnh. */
+export const damTran = (L: number, H: number, gates = 8): B => k => {
+  const C = 0xe9e2d0, S = 0x8d8573, G = 11, W = gates * G, side = (L - W) / 2, crest = H - 1.2;
+  // hai vai đập, mỗi mảng một sắc và có khe co giãn
+  for (const s of [-1, 1]) for (let i = 0, n = Math.max(2, Math.round(side / 8)); i < n; i++) {
+    const w = side / n, x = s * (W / 2 + (i + 0.5) * w), tone = [0xe4dcc9, 0xd9d0bb, 0xece6d6][(i + (s > 0 ? 1 : 0)) % 3];
+    k.box('plain', w - 0.14, H, 6, [x, H / 2 - 2, 3], tone, [0.1, 0, 0]); k.box('plain', w, H - 1, 4, [x, H / 2 - 2.4, 4.2], 0x6f6858);
+    for (let j = 0; j < 3; j++) { const h = 3 + ((i * 7 + j * 5) % 6), dx = ((i * 5 + j * 3) % 7) / 7 - 0.5; k.box('plain', 0.35 + (j % 2) * 0.4, h, 0.1, [x + dx * w * 0.8, H - 3.2 - h / 2, 0.03 - (h / 2) * 0.1 - 0.5], S, [0.1, 0, 0]); }
+    k.box('plain', w, 1.2, 0.7, [x, 0.2, -1.6], 0x5d6248); // vệt rêu mực nước
+  }
+  for (let i = 0; i < gates; i++) {
+    const x = -W / 2 + (i + 0.5) * G, open = i % 3 === 1;
+    k.box('plain', G, H * 0.42, 9, [x, H * 0.14 - 2, 2], 0xcfc7b4, [0.42, 0, 0]); // dốc nước
+    k.box('plain', G - 2.6, H * 0.5, 0.4, [x, H * 0.55, 3.2], open ? 0x20262a : 0x3f6178); // cửa van
+    if (!open) for (let r = 0; r < 4; r++) k.box('plain', G - 2.6, 0.24, 0.5, [x, H * (0.36 + r * 0.12), 2.95], 0x2f4a5e);
+    else { k.box('plain', G - 3, H * 0.44, 0.5, [x, H * 0.16, -1.7], 0xf6fafb, [0.42, 0, 0]); k.box('plain', G - 1.4, 0.7, 3.2, [x, 0.1, -4.6], 0xffffff); }
+    k.box('plain', G - 2.4, 1.1, 5, [x, crest - 1.6, 3.4], C);
+  }
+  for (let i = 0; i <= gates; i++) { const x = -W / 2 + i * G; k.box('plain', 2.2, H - 1, 9.5, [x, H / 2 - 2.2, 0.6], C); k.box('plain', 2.2, H * 0.4, 5, [x, H * 0.12 - 2, -4.6], 0xd9d1be, [0.5, 0, 0]); k.box('plain', 0.5, H * 0.5, 0.1, [x + 0.5, H * 0.5, -4.2], S); }
+  k.box('plain', L, 0.9, 8, [0, crest, 3], 0xf0eadb); k.box('plain', L, 0.5, 0.5, [0, crest - 0.8, -0.9], 0xb8b09c);
+  for (const y of [0.9, 1.35]) k.bar('metal', [-L / 2, crest + y, -0.8], [L / 2, crest + y, -0.8], 0.06, 0xdfe3e2, 4);
+  for (let x = -L / 2; x <= L / 2; x += 3) k.bar('metal', [x, crest + 0.3, -0.8], [x, crest + 1.4, -0.8], 0.05, 0xdfe3e2, 4);
+  for (let x = -L / 2 + 6; x < L / 2; x += 12) { k.bar('metal', [x, crest, 1], [x, crest + 5, 1], 0.09, 0x59605f, 5); k.sphere('glow', 0.34, [x, crest + 5, 0.6], 0xffd9a0); }
+  // cầu trục chạy trên đỉnh và nhà điều hành
+  for (const x of [-W * 0.18, -W * 0.18 + 6]) { k.box('plain', 0.8, 8, 0.8, [x, crest + 4, 0.6], 0xd9a02c); k.box('plain', 0.8, 8, 0.8, [x, crest + 4, 5.6], 0xd9a02c); }
+  k.box('plain', 9, 1.6, 6.4, [-W * 0.18 + 3, crest + 8.4, 3], 0xe0a830);
+  k.box('plain', 15, 9, 9, [W / 2 + side * 0.45, crest + 4.6, 5], 0xece5d4); k.box('plain', 16.4, 0.7, 10.4, [W / 2 + side * 0.45, crest + 9.4, 5], 0x9a5238);
+  for (let f = 0; f < 2; f++) for (let c = 0; c < 5; c++) { k.box('plain', 2, 1.9, 0.1, [W / 2 + side * 0.45 - 5.8 + c * 2.9, crest + 2.8 + f * 3.6, 0.46], 0x2c3f4a); if ((c + f) % 2) k.box('glow', 1.7, 1.5, 0.1, [W / 2 + side * 0.45 - 5.8 + c * 2.9, crest + 2.8 + f * 3.6, 0.4], 0x6a5a40); }
+};
 export const dam = (L: number, H: number, gates = 5, arc = 0): B => k => {
   const n = Math.max(6, Math.round(L / 9)), at = (i: number): [number, number, number] => { const u = (i + 0.5) / n - 0.5; return [u * L, arc * (0.25 - u * u) * 4, -Math.atan(arc * 8 * u / L)]; };
   for (let i = 0; i < n; i++) {

@@ -4,6 +4,8 @@ import type { TwoTierFishSystem, CatchRecord } from '../ecosystem/ecosystem';
 import type { EcoWeatherEngine } from '../ecosystem/weather';
 import type { NarakaAnglerController } from '../character/anglerController';
 import type { PatrolGuardSystem } from '../stealth/patrolGuardSystem';
+import type { Coach } from './coach';
+import { RHYTHM_VI } from '../physics/lureRhythm';
 import { CatchOutcome, formatVnd, Progression } from '../progress/progression';
 
 export type ToastKind = 'info' | 'warn' | 'alert' | 'good';
@@ -38,6 +40,7 @@ const HTML = `
     <div class="meter big"><label>Căng dây</label><i class="tens"><s id="h-f-drag"></s><u id="h-f-ten"></u></i><em id="h-f-kg"></em></div>
     <div class="fight-tip" id="h-f-tip"></div>
   </div>
+  <svg class="arc" id="h-arc" viewBox="0 0 200 40"><path d="M10 12 Q100 52 190 12" pathLength="100"/><path id="h-arc-v" d="M10 12 Q100 52 190 12" pathLength="100"/></svg>
   <div class="bl" id="h-body"><span id="h-pose"></span><i id="h-sta-w"><u id="h-sta"></u></i></div>
   <div class="bc"><div class="guide" id="action-guide"></div><div class="slots" id="h-slots"></div></div>
   <div class="br" id="h-tackle"></div>
@@ -51,7 +54,12 @@ export class Hud {
   private els = new Map<string, HTMLElement>();
   private toastT = 0;
   public showSonar = true;
-  public showQuests = true;
+  /** Ghim bảng nhiệm vụ. Không ghim thì chỉ ló ra khi mới tới hoặc có tiến triển. */
+  public showQuests = false;
+  private questSeen = '';
+  private questPeek = 0;
+  public coach!: Coach;
+  public get sonarVisible() { return this.cache.get('h-sonar.on') === '1'; }
   private env = { gpu: '', fps: 0 };
 
   constructor(private root: HTMLElement) { root.innerHTML = HTML; }
@@ -73,18 +81,24 @@ export class Hud {
     const charging = p.phase === 'ChargingCast';
     this.on('h-ret', charging, 'charging');
     if (charging) this.css('h-power', 'stroke-dashoffset', (100 - p.castCharge01 * 100).toFixed(1));
-    this.on('h-shake', p.counterSurgeActive);
+    if (this.questPeek > 0) this.questPeek -= dt;
+    this.on('h-shake', p.counterSurgeActive && this.coach.show('shake'));
     if (p.counterSurgeActive && p.fight) this.bar('h-shake-b', p.fight.headshakeTimer / 0.95);
     const bite = p.phase === 'BiteWindow';
-    this.on('h-bite', bite);
+    this.on('h-bite', bite && this.coach.show('bite'));
     if (bite) {
       this.set('h-bite-t', p.active.lure.hookType === 'CircleHook' ? 'Cá cắn! Giữ chuột trái, thu đều tay' : 'Cá cắn! Bấm chuột phải');
       this.bar('h-bite-b', p.biteTimer / p.biteWindowSec);
     }
     const f = p.fight;
-    this.on('h-fight', !!f);
+    this.on('h-fight', !!f && this.coach.always);
+    if (!f) this.on('h-arc', false);
     if (f) {
       const max = getEffectiveLineStrengthKg(p.active.line, p.abrasionWear01), load = p.lineTensionKg / max;
+      const hot = load > 0.85 ? '#ff5340' : load > 0.65 ? '#f5b03a' : '#dfe9df';
+      this.on('h-arc', !this.coach.always && load > 0.5);
+      this.css('h-arc-v', 'stroke-dashoffset', (100 - Math.min(1, load) * 100).toFixed(1));
+      this.css('h-arc-v', 'stroke', hot);
       this.bar('h-f-ten', load);
       this.css('h-f-ten', 'background', load > 0.85 ? '#ff5340' : load > 0.65 ? '#f5b03a' : '#6fd08c');
       this.css('h-f-drag', 'left', `${Math.min(100, (p.lastSpool.effectiveDragKg / max) * 100).toFixed(1)}%`);
@@ -98,7 +112,10 @@ export class Hud {
     const hh = Math.floor(eco.timeOfDay), mm = Math.floor((eco.timeOfDay - hh) * 60);
     this.set('h-map', esc(s.map));
     this.set('h-env', `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · nước ${eco.surfaceTempC.toFixed(0)}°C · gió ${eco.windWorld.length().toFixed(0)} m/s`);
-    this.on('h-quests', this.showQuests);
+    const all = this.coach.always, idle = p.phase === 'Idle' || p.phase === 'ChargingCast';
+    const qs = s.map + st.quests.map(q => `${q.progress}${q.completed}`).join();
+    if (qs !== this.questSeen) { this.questSeen = qs; this.questPeek = 9; }
+    this.on('h-quests', all || this.showQuests || this.questPeek > 0);
     this.set('h-quests', st.quests.map(q => `<div class="q ${q.completed ? 'done' : ''}"><span>${esc(q.desc)}</span><b>${q.completed ? 'xong' : `${q.progress}/${q.target}`}</b></div>`).join(''));
     this.set('h-cash', formatVnd(st.cashVnd));
     this.set('h-basket', st.basket.length ? `Giỏ ${st.basket.length} con · ${formatVnd(prog.basketValue)}` : 'Giỏ trống');
@@ -113,6 +130,9 @@ export class Hud {
     this.set('h-guard-t', chase ? `Bảo vệ đuổi theo, cách ${near.toFixed(0)} m` : sus ? `Bảo vệ đang để ý, cách ${near.toFixed(0)} m` : `Bảo vệ cách ${near.toFixed(0)} m`);
     this.bar('h-guard-b', guards.alertMeter01);
 
+    this.on('h-body', all || angler.isCrouching || angler.rodStashed || angler.stamina < 99 || near < 30, 'show');
+    this.on('h-slots', all || idle, 'show');
+    this.on('h-tackle', all || idle || p.lastSpool.isDepletionWarning || p.lastSpool.isOverheating || p.abrasionWear01 > 0.15, 'show');
     this.set('h-pose', `${angler.isCrouching ? 'Đang cúi' : angler.rodStashed ? 'Đã cất cần' : 'Đứng'} · tiếng động ${angler.noiseRadiusM.toFixed(0)} m`);
     this.on('h-sta-w', angler.stamina < 99);
     this.bar('h-sta', angler.stamina / 100);
@@ -120,7 +140,7 @@ export class Hud {
     this.set('h-slots', p.slots.map((l, i) => `<div class="slot ${i === p.activeSlotIdx ? 'act' : ''}"><kbd>${i + 1}</kbd>${esc(l.slotName.split('(')[0].replace(/^[^:]*:\s*/, '').trim())}</div>`).join(''));
     const wet = p.phase === 'LureInWater' || p.phase === 'BiteWindow' || p.phase === 'FishHooked', sp = p.lastSpool;
     this.set('h-tackle', `<div>${esc(p.active.lure.name)}</div><div>${wet ? `Dây ra ${p.paidOutLineM.toFixed(0)} m · ` : ''}Côn ${sp.effectiveDragKg.toFixed(1)} kg</div>${sp.isDepletionWarning ? '<div class="bad">Sắp hết dây trong ống</div>' : ''}${sp.isOverheating ? `<div class="bad">Bố thắng nóng ${sp.dragTempC.toFixed(0)}°C</div>` : ''}${p.abrasionWear01 > 0.15 ? `<div class="bad">Dây xước ${(p.abrasionWear01 * 100).toFixed(0)}%</div>` : ''}`);
-    this.on('h-sonar', this.showSonar);
+    this.on('h-sonar', this.showSonar && (all || (wet && !p.fight)));
     this.guide(p, fish, angler, chase);
 
     const f = p.fight;
@@ -142,9 +162,16 @@ export class Hud {
     if (a.showingCatch) t = '';
     else if (chase) t = '<kbd>Shift</kbd> Chạy khuất tầm nhìn của bảo vệ';
     else if (a.rodStashed) t = '<kbd>X</kbd> Rút cần ra câu tiếp';
-    else if (p.phase === 'Idle') t = 'Giữ chuột trái để ném';
-    else if (p.phase === 'ChargingCast') t = 'Thả chuột để ném · chuột phải để hủy';
-    else if (p.phase === 'LureInWater') t = p.nibbleTimer > 0 ? 'Cá đang rỉa, đợi phao chìm hẳn' : fish.hasHero ? 'Có cá theo mồi, giữ yên' : 'Chuột trái: thu dây · chuột phải: nhấp mồi';
+    else if (p.phase === 'Idle' || p.phase === 'ChargingCast') { if (this.coach.show('cast')) t = p.phase === 'Idle' ? 'Giữ chuột trái để ném' : 'Thả chuột để ném · chuột phải để hủy'; }
+    else if (p.phase === 'LureInWater') {
+      if (fish.following) { if (this.coach.show('follow')) t = `Có cá bám theo mồi: ${RHYTHM_VI[fish.heroRhythm]}`; }
+      else if (p.nibbleTimer > 0) t = this.coach.show('follow') ? 'Cá đang rỉa, đợi phao chìm hẳn' : '';
+      else if (this.coach.show('work')) t = 'Chuột trái: thu dây · chuột phải: nhấp mồi · <kbd>U</kbd> nhìn dưới nước';
+    } else if (p.fight && fish.heroLandable) t = '<kbd>E</kbd> Vớt cá';
+    else if (p.fight && !this.coach.always) {
+      const f = p.fight, k = f.stage === 'Run' ? 'run' : f.stage === 'Struggle' ? 'lean' : 'tired';
+      if (this.coach.show(k)) t = k === 'run' ? 'Cá chạy: thả chuột trái cho máy nhả dây' : k === 'lean' ? `Giữ ${f.lateral > 0 ? '<kbd>A</kbd>' : '<kbd>D</kbd>'} ghì cần ngược hướng cá, thu từng nhịp` : 'Cá mệt: giữ chuột trái thu nhanh';
+    }
     this.on('action-guide', t !== '');
     if (t) this.set('action-guide', t);
   }

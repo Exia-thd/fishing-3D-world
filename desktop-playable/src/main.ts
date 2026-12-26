@@ -15,6 +15,8 @@ import { SaveStore } from './save/saveStore';
 import { formatVnd, Progression } from './progress/progression';
 import { applyLoadouts } from './progress/catalog';
 import { Hud } from './ui/hud';
+import { Coach } from './ui/coach';
+import { RHYTHM_VI } from './physics/lureRhythm';
 import { Menus, Tab } from './ui/menus';
 
 async function bootstrap() {
@@ -24,6 +26,7 @@ async function bootstrap() {
 
   const { species, maps } = await loadCanonicalDatasets();
   const store = new SaveStore(), prog = new Progression(store), cfg = prog.state.settings;
+  const coach = hud.coach = new Coach(store);
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
@@ -89,11 +92,35 @@ async function bootstrap() {
   fishSys.onRise = (p, s) => { world.spawnRipple(p, s); if (physics.nibbleTimer > 0) audio.playNibble(); };
   angler.onStrikeAttempt = () => fishSys.spookOnEarlyStrike();
   angler.onLandPressed = () => fishSys.tryLand();
+  physics.onTwitch = () => { const top = physics.active.lure.column === 'Topwater'; world.spawnRipple(physics.lurePos, top ? 0.4 : 0.15); audio.playTwitch(top); };
+  fishSys.onFollow = () => audio.playSwirl(0.5);
+  fishSys.onRefuse = (why, rhythm) => {
+    if (!coach.show('refuse')) return;
+    hud.toast(why === 'overwork' ? 'Giật dồn dập quá, cá sợ bỏ đi.' : why === 'bored' ? 'Mồi nằm yên lâu quá, cá chán.' : why === 'shore' ? 'Cá theo tới sát bờ rồi quay ra.' : `Cá chê cách rê này. Con đó thích ${RHYTHM_VI[rhythm]}.`, 'info', 3.4);
+  };
+  // Cá ra dấu trước khi chạy, đổi hướng, lắc đầu: nước sôi lên, cần rung, có tiếng.
+  physics.onTell = kind => {
+    const at = fishSys.heroPos.clone().setY(0);
+    world.spawnRipple(at, kind === 'shake' ? 0.9 : 0.6);
+    if (kind !== 'turn' && fishSys.heroPos.y > -3) world.spawnSplash(at, kind === 'shake' ? 0.35 : 0.5);
+    audio.playTell(kind);
+  };
+  // Khựng hình và quay chậm chỉ chạm vào thời gian của game, không đụng tới nhịp vẽ.
+  let stopT = 0, slowT = 0, slowCd = 0, hadFight = false;
+  const jumped = physics.onJump;
+  physics.onJump = () => { jumped?.(); if (cfg.juice && slowCd <= 0 && fishSys.heroWeightKg > 4) { slowT = 0.5; slowCd = 9; } };
+  const timeScale = (dt: number) => {
+    slowCd -= dt;
+    if (stopT > 0) { stopT -= dt; return 0.04; }
+    if (slowT > 0) { slowT -= dt; return 0.35; }
+    return 1;
+  };
 
   let shown: CatchRecord | null = null;
   fishSys.onCatch = rec => {
     const out = prog.recordCatch(rec, current.mapId, angler.isCrouching);
     shown = rec;
+    coach.landed();
     audio.playCatchFanfare();
     angler.showCatch(singleFish(rec.species, rec.morph, rec.lengthCm / 100), rec.lengthCm / 100);
     hud.card(rec, out);
@@ -142,6 +169,7 @@ async function bootstrap() {
     if (!ok) return;
     current = map;
     eco.configureForMap(map);
+    audio.setShore(map.biomeId === 'AlpineMountainStream' ? 'stream' : eco.salinityPPT > 30 ? 'sea' : 'lap');
     physics.world = { bedHeight: world.sampleTerrainHeight, snags: world.submergedSnags };
     angler.resetPosition();
     sonar.reset();
@@ -236,7 +264,7 @@ async function bootstrap() {
   }, { passive: true });
 
   // ───── Vòng lặp ─────
-  const sonarCtx = (hud.el('sonar-canvas') as HTMLCanvasElement).getContext('2d')!;
+  const sonarCtx = (hud.el('sonar-canvas') as HTMLCanvasElement).getContext('2d', { willReadFrequently: true })!; // vẽ bằng CPU: khung nhỏ, và không tranh GPU với cảnh 3D
   const sonarInput = (): SonarInput => ({
     origin: angler.root.position, yaw: angler.yaw, lure: physics.lurePos, fish: fishSys, bed: world.sampleTerrainHeight, salinityPPT: eco.salinityPPT,
     lureWet: physics.phase === 'LureInWater' || physics.phase === 'BiteWindow' || physics.phase === 'FishHooked'
@@ -279,8 +307,18 @@ async function bootstrap() {
     world.tick(dt, elapsed, eco.windWorld.length(), cur, angler.polarizedActive, { timeOfDay: eco.timeOfDay, sunElevationDeg: eco.sunElevationDeg, cloudCover01: eco.cloudCover01 }, angler.root.position);
     fishSys.tick(dt, elapsed, angler.root.position, angler.noiseRadiusM, angler.shadow01, world.sampleTerrainHeight);
 
+    const fighting = !!physics.fight;
+    if (fighting !== hadFight) {
+      hadFight = fighting;
+      if (fighting) { if (cfg.juice) stopT = 0.075; angler.shake(0.3); audio.playHookset(); }
+      else if (!shown) coach.lost();
+    }
+    const follow = fishSys.following;
+    angler.followFish = follow ? fishSys.heroPos : null;
+    world.follower.update(dt, elapsed, follow || fighting ? fishSys.heroPos : null, fishSys.heroHeading, fishSys.heroLengthM, Math.hypot(fishSys.heroVel.x, fishSys.heroVel.z), 1 - world.atmosphere.night01);
+
     audio.updateDcWhine(physics.dcWhinePitch);
-    audio.updateAmbience(dt, world.water.amp, eco.windWorld.length(), world.atmosphere.night01, world.look.treeCount > 30 ? 1 : 0.25);
+    audio.updateAmbience(dt, world.water.amp, eco.windWorld.length(), world.atmosphere.night01, world.look.treeCount > 30 ? 1 : 0.25, guards.nearestGuardDistM < 20, eco.timeOfDay, eco.surfaceTempC > 18);
     const bite = physics.phase === 'BiteWindow';
     if (bite && !wasBite) audio.playBite();
     wasBite = bite;
@@ -291,11 +329,14 @@ async function bootstrap() {
       if (load > 0.85) angler.shake(dt * 2.4);
     }
   }
-  let tick = 0;
+  let tick = 0, fresh = true;
   function draw() {
     renderer.info.reset();
-    world.water.renderReflection(renderer, scene, camera);
-    renderer.shadowMap.needsUpdate = (tick++ & 1) === 0; // bóng đổ vẽ lại cách khung, mắt không nhận ra
+    // Hai phần nặng thay phiên nhau: khung này vẽ bóng đổ, khung sau vẽ bóng nước.
+    const even = (tick++ & 1) === 0;
+    if (!even || fresh || !world.water.reflections) world.water.renderReflection(renderer, scene, camera);
+    renderer.shadowMap.needsUpdate = even || fresh;
+    fresh = false;
     renderer.render(scene, camera);
   }
 
@@ -309,12 +350,12 @@ async function bootstrap() {
     const paused = menus.open || document.hidden;
     hud.visible(!title && !paused);
     if (paused) { audio.silence(); return; } // Dừng hẳn: cá, bảo vệ, thời gian đều đứng yên, GPU nghỉ
-    step(dt);
+    step(dt * timeScale(dt));
     draw();
     if (title) return;
     hud.fast(dt, physics);
     if ((hudT += dt) >= 0.1) { hudT = 0; hud.slow({ map: current.displayNameVI, eco, p: physics, fish: fishSys, angler, guards, prog }); }
-    if (hud.showSonar && (sonarT += dt) >= 0.1) {
+    if (hud.sonarVisible && (sonarT += dt) >= 0.1) {
       sonarT = 0;
       sonar.render(sonarCtx, sonarInput());
       hud.el('h-sonar-mode').textContent = `${SONAR_LABEL[sonar.mode]} · ${sonar.displayRangeM} m`;
@@ -325,12 +366,13 @@ async function bootstrap() {
   }
 
   if (new URLSearchParams(location.search).has('debug')) {
-    Object.assign(window, { __g: { THREE, renderer, scene, camera, physics, eco, world, fishSys, angler, guards, prog, store, sonar, maps, species, loadMap, travel, assets, keys, mouse, pressed, menus, hud, step, draw, finishCatch, fps: () => fps, res: () => res, ready: () => !loading } });
+    Object.assign(window, { __g: { THREE, renderer, scene, camera, physics, eco, world, fishSys, angler, guards, prog, store, sonar, maps, species, loadMap, travel, assets, keys, mouse, pressed, menus, hud, coach, audio, step, draw, finishCatch, fps: () => fps, res: () => res, ready: () => !loading } });
   }
 
   hud.load(current.displayNameVI, 55);
   await loadMap(current);
   setTimeout(() => compileBoth(world.warmUp()), 300);
+  sonar.render(sonarCtx, sonarInput()); // vẽ thử một lần khi màn che còn hiện, lần đầu trong lúc chơi khỏi khựng
   hud.load('Xong', 100);
 
   const t = document.createElement('div');

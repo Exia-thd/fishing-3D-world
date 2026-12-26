@@ -23,12 +23,21 @@ uniform vec4 uAir[8];
 #define W_SCATTER uAir[5].xyz
 #define NIGHT uAir[5].w
 #define MOON_DIR uAir[6].xyz
+#define FOG_START uAir[6].w
+#define FOG_DEEP uAir[7].w
 #define GLOW uAir[7].xyz
 float airHash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float airNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(airHash(i), airHash(i+vec2(1,0)), f.x), mix(airHash(i+vec2(0,1)), airHash(i+vec2(1,1)), f.x), f.y); }
 vec3 hazeColor(vec3 d){
   float s = max(dot(d, SUN_DIR), 0.0);
   return HORIZON + GLOW * (pow(s, 5.0) * 0.55 + pow(s, 40.0) * 0.4);
+}
+// Sương che vật thể: gần thì trong, tầm giữa ngả xanh sẫm nên rừng còn màu, rất xa mới tan vào chân trời.
+float fogAmount(float air, float hgt){ return 1.0 - exp(-max(air - FOG_START, 0.0) * FOG_D * hgt); }
+vec3 fogColor(vec3 d, float dist){
+  float s = max(dot(d, SUN_DIR), 0.0);
+  vec3 deep = mix(HORIZON, ZENITH, 0.42) * 0.62 + GLOW * pow(s, 6.0) * 0.35;
+  return mix(hazeColor(d), deep, FOG_DEEP * (1.0 - smoothstep(170.0, 620.0, dist)));
 }
 `;
 
@@ -71,15 +80,16 @@ const FOG_APPLY = /* glsl */`
     float down = max(-vAirW.y, 0.0), path;
     if (cameraPosition.y < 0.0) path = vAirW.y < 0.0 ? dist : dist * cameraPosition.y / (cameraPosition.y - vAirW.y);
     else path = min(dist * down / max(cameraPosition.y + down, 1e-3), down * 1.5); // khúc xạ giới hạn góc nhìn dưới nước
+    air = max(0.0, dist - path);
+    if (cameraPosition.y < 0.0) path = max(0.0, path - 0.6) * 0.5; // máy quay dưới nước nhìn rõ hơn mắt thường, để thấy con cá đang bám mồi
     float t1 = airNoise(vAirW.xz * 1.7 + vec2(AIR_TIME * 0.55, AIR_TIME * 0.3)), t2 = airNoise(vAirW.xz * 1.9 - vec2(AIR_TIME * 0.42, AIR_TIME * 0.5) + 7.0);
     float caus = pow(1.0 - abs(t1 - t2), 9.0) * smoothstep(0.02, 0.4, down) * exp(-down * 0.32) * DAY;
     c *= 1.0 + caus * 1.5;
     vec3 T = exp(-W_ABSORB * (path + down * 0.55));
     c = c * T + W_SCATTER * (1.0 - exp(-W_ABSORB * path * 1.15)) * exp(-down * 0.035);
-    air = max(0.0, dist - path);
   }
-  float f = 1.0 - exp(-air * FOG_D * exp(-max(min(vAirW.y, 90.0), 0.0) * 0.011));
-  gl_FragColor.rgb = mix(c, hazeColor(ray / max(dist, 1e-3)), clamp(f, 0.0, 1.0));
+  float f = fogAmount(air, exp(-max(min(vAirW.y, 90.0), 0.0) * 0.011));
+  gl_FragColor.rgb = mix(c, fogColor(ray / max(dist, 1e-3), dist), clamp(f, 0.0, 1.0));
 }
 #endif
 `;
@@ -126,7 +136,7 @@ export class Atmosphere {
     const mat = new THREE.ShaderMaterial({
       uniforms: { uAir: { value: AIR }, uDisc: { value: 1 } }, side: THREE.BackSide, depthWrite: false, depthTest: true,
       vertexShader: 'varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }',
-      fragmentShader: `${AIR_GLSL}${SKY_GLSL} uniform float uDisc; varying vec3 vD; void main(){ vec3 d = normalize(vD); gl_FragColor = vec4(cameraPosition.y < 0.0 && uDisc > 0.5 ? W_SCATTER * (0.75 + 0.6 * clamp(d.y + 0.2, 0.0, 1.0)) : skyColor(d, 6, uDisc), 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}`
+      fragmentShader: `${AIR_GLSL}${SKY_GLSL} uniform float uDisc; varying vec3 vD; void main(){ vec3 d = normalize(vD); gl_FragColor = vec4(cameraPosition.y < 0.0 && uDisc > 0.5 ? W_SCATTER * (0.75 + 0.6 * clamp(d.y + 0.2, 0.0, 1.0)) : skyColor(d, 6, uDisc), 1.0);\n if (uDisc < 0.5) gl_FragColor.rgb *= mix(vec3(1.0), vec3(0.22, 0.24, 0.17), smoothstep(0.06, -0.3, d.y)); // đất không sáng bằng trời\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}`
     });
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), mat);
     this.dome.frustumCulled = false;
@@ -164,32 +174,34 @@ export class Atmosphere {
     const night = 1 - THREE.MathUtils.smoothstep(elevDeg, -11, 1);
     this.day01 = day; this.night01 = night;
 
-    const zen = lerp3(C(0x0b1630), lerp3(C(this.mood.zenith), C(0x3c4f7c), low * 0.55), day).lerp(C(0x7d8890).multiplyScalar(0.25 + 0.75 * day), cloud01 * 0.45 * day);
-    const hor = lerp3(C(0x1b2a42), lerp3(C(this.mood.horizon), C(0xd99a72), low * 0.62), day).lerp(C(0xaeb6ba).multiplyScalar(0.2 + 0.7 * day), cloud01 * 0.4 * day);
+    const zen = lerp3(C(0x0b1630), lerp3(C(this.mood.zenith), C(0x4d6296), low * 0.5), day).lerp(C(0x7d8890).multiplyScalar(0.25 + 0.75 * day), cloud01 * 0.45 * day * (1 - low * 0.7));
+    const hor = lerp3(C(0x1b2a42), lerp3(C(this.mood.horizon), C(0xf2ae6c), low * 0.72), day).lerp(C(0xaeb6ba).multiplyScalar(0.2 + 0.7 * day), cloud01 * 0.4 * day * (1 - low * 0.7));
     const sunCol = lerp3(C(0xfff3df), C(0xff8a3c), low * 0.9).multiplyScalar(THREE.MathUtils.smoothstep(elevDeg, -3, 6));
     const glow = lerp3(C(0xfff0d0), C(0xff7a30), low).multiplyScalar((0.35 + low * 0.75) * THREE.MathUtils.smoothstep(elevDeg, -9, 3) * (1 - cloud01 * 0.45));
     const moon = new THREE.Vector3(-0.45, 0.62, 0.64).normalize();
     set4(0, this.sunDir.x, this.sunDir.y, this.sunDir.z, day);
     set4(1, sunCol.r, sunCol.g, sunCol.b, elapsed);
     set4(2, zen.r, zen.g, zen.b, cloud01);
-    set4(3, hor.r, hor.g, hor.b, this.mood.haze * 0.5 * (1 + cloud01 * 0.7));
+    // Vùng cố ý mù (sương từ 0.008) giữ nguyên; vùng thường thì sương lùi ra xa và mỏng đi.
+    const thick = THREE.MathUtils.smoothstep(this.mood.haze, 0.0045, 0.008);
+    set4(3, hor.r, hor.g, hor.b, this.mood.haze * THREE.MathUtils.lerp(0.36, 0.5, thick) * (1 + cloud01 * 0.7));
     const lit = 0.07 + 0.93 * day * (1 - cloud01 * 0.3);
     set4(4, this.absorb.x, this.absorb.y, this.absorb.z, 1);
     set4(5, this.scatter.r * lit, this.scatter.g * lit, this.scatter.b * lit, night);
-    set4(6, moon.x, moon.y, moon.z, 0);
-    set4(7, glow.r, glow.g, glow.b, 0);
+    set4(6, moon.x, moon.y, moon.z, 55 * (1 - thick));
+    set4(7, glow.r, glow.g, glow.b, 1 - thick);
 
     const useSun = elevDeg > -4;
     const dir = useSun ? this.sunDir.clone().setY(Math.max(this.sunDir.y, 0.12)).normalize() : moon;
     this.sun.color.copy(useSun ? sunCol : C(0x9fb8e8));
-    this.sun.intensity = useSun ? 3.6 * (1 - cloud01 * 0.62) * THREE.MathUtils.smoothstep(elevDeg, -4, 8) : 1.15 * night;
+    this.sun.intensity = useSun ? 4.9 * (1 - cloud01 * 0.62) * THREE.MathUtils.smoothstep(elevDeg, -4, 8) : 1.7 * night;
     // Bám theo người chơi nhưng nhảy theo ô texel để bóng không rung.
     const step = 68 / 2048 * 8, fx = Math.round(focus.x / step) * step, fz = Math.round((focus.z + 9) / step) * step;
     this.sun.target.position.set(fx, focus.y, fz);
     this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 95);
     this.hemi.color.copy(zen).lerp(hor, 0.4);
-    this.hemi.intensity = 0.85 + 0.45 * night + 0.7 * low * (1 - night);
-    this.renderer.toneMappingExposure = 0.95 + night * 0.55;
+    this.hemi.intensity = 0.3 + 0.75 * night + 0.45 * low * (1 - night);
+    this.renderer.toneMappingExposure = 1.06 + night * 0.7 + low * (1 - night) * 0.3;
 
     // Ánh sáng môi trường chỉ nướng lại khi trời đổi đủ nhiều.
     const key = [Math.round(elevDeg / (Math.abs(elevDeg) < 14 ? 2 : 6)), timeOfDay > 12, Math.round(cloud01 * 5), this.mood.horizon].join();
@@ -201,7 +213,7 @@ export class Atmosphere {
       this.env = this.pmrem.fromScene(this.skyScene, 0, 0.1, 10);
       this.renderer.toneMapping = tm;
       this.scene.environment = this.env.texture;
-      this.scene.environmentIntensity = 1.05;
+      this.scene.environmentIntensity = 0.85;
       old?.dispose();
     }
   }

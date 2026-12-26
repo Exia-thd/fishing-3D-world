@@ -6,7 +6,13 @@ Bản chính là `desktop-playable` (Three.js + Electron). Bản Unity trong `As
 
 ## Chơi
 
-Mở `release-win-x64\v6.1.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+Mở `release-win-x64\v7.0.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+
+## Rê mồi
+
+Cá không cắn ngẫu nhiên. Một con để ý mồi sẽ quay đầu, bám theo, ngắm rồi mới táp hoặc bỏ đi. Mỗi kiểu cá thích một nhịp: thu đều tay, thu rồi dừng, nhấp cách quãng, hoặc nhấp cho nước bắn. Giật dồn dập làm cá sợ. Nhìn bóng đen và vệt rẽ nước quanh phao, hoặc bấm `U` để nhìn dưới nước.
+
+Khi dòng, cá ra dấu khoảng 0,7 giây trước khi phóng chạy, đổi hướng hoặc lắc đầu: nước sôi lên, ngọn cần rung, dây đổi tiếng. Chỉ dẫn phím chỉ hiện mấy lần đầu; muốn hiện mãi thì bật trong Cài đặt (`O`).
 
 ## Phím
 
@@ -39,6 +45,7 @@ Chạy trong `desktop-playable`:
 | `npm test` | Test vật lý, cá, tiến trình |
 | `npm run test:e2e` | Chơi thử tự động trong Chrome thật, cần khoảng 9 phút |
 | `node tests/e2e/atlas.mjs <ra.jpg> 1 12` | Chụp nhiều bản đồ ghép thành một tấm để soi hình |
+| `node tests/e2e/pace.mjs MAP_001,MAP_028` | Đo phân bố thời gian khung hình khi đang chơi |
 | `npm run pack:win` | Đóng gói exe vào `release-win-x64/v<phiên bản>` |
 
 Nét riêng của từng bản đồ (địa hình, màu nước, công trình) nằm trong `src/world/mapTraits.ts`, mỗi bản đồ một dòng. Model Sketchfab đã xử lý nằm sẵn trong git; muốn làm lại thì đặt biến môi trường `SKETCHFAB_TOKEN` và chạy `tools/assets/fetch-sketchfab.mjs`.

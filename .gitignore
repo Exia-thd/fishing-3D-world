@@ -73,6 +73,7 @@ desktop-playable/public/data/
 # Tải lại được bằng "npm run assets"; chỉ giữ trong git những gì không tự tải được
 desktop-playable/public/assets/*
 !desktop-playable/public/assets/models/
+!desktop-playable/public/assets/audio/
 desktop-playable/public/assets/models/*
 !desktop-playable/public/assets/models/people/
 !desktop-playable/public/assets/models/sketchfab/

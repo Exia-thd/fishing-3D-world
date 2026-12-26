@@ -3,6 +3,8 @@ import { AIR, AIR_GLSL, setWaterFx, SKY_GLSL } from './atmosphere';
 
 /** Vật thể chỉ camera chính thấy (cỏ, dây câu…), bỏ qua khi vẽ phản chiếu. */
 export const NO_REFLECT_LAYER = 1;
+/** Bản thô chỉ dùng để soi bóng (địa hình ít tam giác). */
+export const REFLECT_ONLY_LAYER = 2;
 
 const WAVES = [[0.16, 0.13, 1.49, 1], [0.42, -0.35, 2.5, 0.42], [1.35, 1.15, 4.05, 0.13]] as const;
 export function waveAt(x: number, z: number, t: number, amp: number): number {
@@ -106,17 +108,22 @@ export class Water {
             if (uReflOn < 0.5) refl = skyColor(R, 3, 0.0);
             else {
               vec2 uv = vR.xy / vR.w + N.xz * vec2(0.09, 0.14) / (1.0 + dist * 0.012);
-              refl = texture2D(uRefl, clamp(uv, 0.001, 0.999)).rgb;
+              // Sóng kéo bóng dài theo chiều dọc: ba mẫu lệch nhau xoá mép bóng cắt cứng.
+              float st = (0.012 + 0.05 * uRough) * (0.4 + 0.6 * gust);
+              refl = texture2D(uRefl, clamp(uv, 0.001, 0.999)).rgb * 0.4
+                + texture2D(uRefl, clamp(uv + vec2(N.z * 0.03, st), 0.001, 0.999)).rgb * 0.3
+                + texture2D(uRefl, clamp(uv - vec2(N.x * 0.03, st), 0.001, 0.999)).rgb * 0.3;
             }
             vec3 L = NIGHT > 0.6 ? MOON_DIR : SUN_DIR; vec3 LC = NIGHT > 0.6 ? vec3(0.35, 0.42, 0.55) : SUN_COL * (1.0 - CLOUDS * 0.7);
             float nh = max(dot(N, normalize(L + V)), 0.0);
             float spec = (pow(nh, 900.0) * 14.0 + pow(nh, 160.0) * 0.55) * mix(1.0, 0.3, uPolar);
             // bọt: viền bờ chảy theo sóng + đầu sóng khi gió lớn
-            float edge = smoothstep(0.34, 0.0, depth) * inside;
-            float line = smoothstep(0.10, 0.0, abs(depth - 0.16 - 0.09 * sin(uTime * 0.9 + vW.x * 0.25 + vW.z * 0.2)));
+            float swash = sin(uTime * 0.55 + airNoise(vW.xz * 0.16) * 5.0);
+            float edge = smoothstep(0.20, 0.0, depth) * inside;
+            float line = smoothstep(0.055, 0.0, abs(depth - 0.12 - 0.08 * swash)) * smoothstep(0.25, 0.6, airNoise(vW.xz * 0.5 + 3.0)) * inside;
             float l1 = texture2D(uRipple, vW.xz * 0.19 + vec2(uTime * 0.010, -uTime * 0.014)).a, l2 = texture2D(uRipple, vW.zx * 0.23 - vec2(uTime * 0.012, uTime * 0.008)).a;
-            float lace = smoothstep(0.80, 0.99, 1.0 - abs(l1 - l2)); // mạng bọt li ti thay vì mảng trắng
-            float foam = (edge * (0.25 + 0.75 * lace) + line * (0.35 + 0.65 * lace)) * uFoam;
+            float lace = smoothstep(0.90, 1.0, 1.0 - abs(l1 - l2)); // mạng bọt li ti thay vì mảng trắng
+            float foam = (edge * (0.12 + 0.6 * lace) + line * (0.2 + 0.5 * lace)) * uFoam;
             foam += smoothstep(0.75, 1.25, vH) * smoothstep(0.5, 0.75, a.a) * smoothstep(0.18, 0.34, uAmp) * 0.8;
             foam = clamp(foam, 0.0, 0.85) * smoothstep(140.0, 40.0, dist);
             vec3 col = refl * F + LC * spec;
@@ -129,9 +136,8 @@ export class Water {
             vec3 body = W_SCATTER * 0.9;
             float nal = mix(al, 1.0, far);
             col = (col * al + body * (nal - al)) / max(nal, 1e-3); al = nal;
-            float f = 1.0 - exp(-dist * FOG_D);
-            col = mix(col, hazeColor(-V), f);
-            gl_FragColor = vec4(col, al * smoothstep(0.0, 0.035, depth));
+            col = mix(col, fogColor(-V, dist), fogAmount(dist, 1.0));
+            gl_FragColor = vec4(col, al * smoothstep(0.0, 0.17, depth));
           }
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -183,6 +189,7 @@ export class Water {
     c.up.y *= -1;
     c.lookAt(c.position.x + dir.x, c.position.y - dir.y, c.position.z + dir.z);
     c.near = main.near; c.far = main.far;
+    c.layers.set(0); c.layers.enable(REFLECT_ONLY_LAYER);
     c.updateMatrixWorld();
     c.projectionMatrix.copy(main.projectionMatrix);
     this.texMatrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse);

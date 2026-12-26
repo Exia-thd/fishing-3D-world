@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { FightSim, FightTackle, FightWorld } from './fightSim';
+import { LureMotion } from './lureRhythm';
+import { FightSim, FightTell, FightTackle, FightWorld } from './fightSim';
 
 export type RodClass =
   | 'UltralightFinesse'
@@ -557,7 +558,9 @@ export class FishingPhysicsEngine {
   private spoolOmega = 0;
   private accumulator = 0;
   private twitchTimer = 0;
-  private pauseTimer = 0;
+  /** Vài giây rê mồi gần nhất, cá dựa vào đây để thích hay chê. */
+  public readonly motion = new LureMotion();
+  public onTwitch?: () => void;
   private isReeling = false;
   private isPumping = false;
   /** Trận dòng cá đang diễn ra (null khi không có cá dính lưỡi). */
@@ -575,6 +578,7 @@ export class FishingPhysicsEngine {
   public onBiteMissed?: () => void;
   public onHooked?: () => void;
   public onJump?: () => void;
+  public onTell?: (kind: FightTell, lateral: number) => void;
   public onSplashdown?: (distM: number) => void;
   public onCounterSurgePrompt?: () => void;
   public onCounterSurge?: () => void;
@@ -646,8 +650,8 @@ export class FishingPhysicsEngine {
     this.isPumping = pumping;
     if (twitchPulse && this.phase === 'LureInWater') {
       this.twitchTimer = 0.35;
-      this.pauseTimer = 0;
-      this.presentationScore01 = Math.min(1, this.presentationScore01 + 0.25);
+      this.motion.twitch();
+      this.onTwitch?.();
     }
   }
 
@@ -679,6 +683,7 @@ export class FishingPhysicsEngine {
     };
     this.fight.onMissedShake = () => { this.counterSurgeActive = false; this.emit('Hụt nhịp! Dây bị giật mạnh.', 'warn'); };
     this.fight.onJump = () => this.onJump?.();
+    this.fight.onTell = (k, lat) => this.onTell?.(k, lat);
     this.paidOutLineM = this.fight.lineOutM;
     this.onHooked?.();
     return true;
@@ -712,7 +717,7 @@ export class FishingPhysicsEngine {
     }
     if (!hardStrikeRMB && hook !== 'TrebleHook') return false;
     this.startFight();
-    this.emit('Đóng lưỡi! Cá chạy thì để côn nhả, cá mệt thì thu. [A]/[D] nghiêng cần ngược hướng cá.', 'good');
+    this.emit('Đóng lưỡi!', 'info');
     return true;
   }
 
@@ -722,7 +727,7 @@ export class FishingPhysicsEngine {
     this.counterSurgeActive = false;
     this.counterSurgeTimer = 0;
     this.onCounterSurge?.();
-    this.emit('ĐÚNG NHỊP! Hạ cần đỡ cú lắc đầu.', 'good');
+    this.emit('Đỡ đúng nhịp.', 'info');
     return true;
   }
 
@@ -820,7 +825,8 @@ export class FishingPhysicsEngine {
         this.lureVel.multiplyScalar(0.15);
         this.phase = 'LureInWater';
         this.dcWhinePitch = 0;
-        this.presentationScore01 = 0.5;
+        this.motion.reset();
+        this.presentationScore01 = 0.3;
         this.onSplashdown?.(this.paidOutLineM);
         this.emit(
           this.backlashSeverity > 0.35
@@ -838,7 +844,6 @@ export class FishingPhysicsEngine {
         this.biteTimer -= FIXED_DT;
         if (this.biteTimer <= 0) {
           this.phase = 'LureInWater';
-          this.presentationScore01 *= 0.5;
           this.emit('Chậm tay, cá nhả mồi rồi!', 'warn');
           this.onBiteMissed?.();
         }
@@ -872,16 +877,10 @@ export class FishingPhysicsEngine {
       this.lurePos.addScaledVector(this.lureVel, FIXED_DT);
       this.lurePos.y = Math.max(bedY + 0.1, Math.min(0.05, this.lurePos.y));
 
-      if (this.isReeling) {
-        this.pauseTimer = 0;
-        this.presentationScore01 = Math.min(1, this.presentationScore01 + 0.15 * FIXED_DT);
-      } else {
-        this.pauseTimer += FIXED_DT;
-        if (this.pauseTimer > 0.25 && this.pauseTimer < 4.5)
-          this.presentationScore01 = Math.min(1, this.presentationScore01 + 0.1 * FIXED_DT);
-        else
-          this.presentationScore01 = Math.max(0.15, this.presentationScore01 - 0.06 * FIXED_DT);
-      }
+      this.motion.step(FIXED_DT, this.isReeling);
+      const m = this.motion;
+      const now = Math.max(m.score('steady'), m.score('stopgo'), m.score('hop'), m.score('pop'), 0.2 * (1 - m.overwork01));
+      this.presentationScore01 += (now - this.presentationScore01) * Math.min(1, 1.6 * FIXED_DT);
 
       this.lineTensionKg = Math.max(0.08, Math.min(3.5, retrieveSpd * 0.45 + (this.phase === 'BiteWindow' ? 1.1 : 0.12)));
       const tipForce = this.lurePos.clone().sub(rodTipApprox).normalize().multiplyScalar(this.lineTensionKg * GRAVITY);

@@ -109,8 +109,8 @@ export class HeightField {
 export interface GroundSet { top: string; shore: string; bed: string; rock: string; scale: [number, number, number, number]; rockTint: number; topTint: number; shoreTint?: number }
 
 /** Lưới địa hình: dày quanh người chơi, thưa dần tới dãy đồi phía xa, trộn 4 lớp vật liệu. */
-export function buildTerrain(field: HeightField, set: GroundSet, tex: (n: string) => { map: THREE.Texture; normal: THREE.Texture }, opts: { rockAt: number; shoreTop: number }): THREE.Mesh {
-  const N = 230, g = new THREE.PlaneGeometry(2, 2, N, N).rotateX(-Math.PI / 2), p = g.attributes.position;
+export function buildTerrain(field: HeightField, set: GroundSet, tex: (n: string) => { map: THREE.Texture; normal: THREE.Texture }, opts: { rockAt: number; shoreTop: number; detail?: number }): THREE.Mesh {
+  const N = opts.detail ?? 230, g = new THREE.PlaneGeometry(2, 2, N, N).rotateX(-Math.PI / 2), p = g.attributes.position;
   const warp = (v: number) => Math.sign(v) * (Math.abs(v) * 78 + Math.pow(Math.abs(v), 3) * 330);
   for (let i = 0; i < p.count; i++) {
     const x = warp(p.getX(i)), z = warp(p.getZ(i)) + 18;
@@ -162,7 +162,7 @@ export function buildTerrain(field: HeightField, set: GroundSet, tex: (n: string
         float wet = smoothstep(0.28, 0.02, vP.y);
         diffuseColor.rgb = col * mix(0.78, 1.14, macro) * mix(1.0, 0.62, wet);
         gNrm = nn;`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.52, smoothstep(0.28, 0.02, vP.y));')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.74, smoothstep(0.28, 0.02, vP.y));')
       .replace('#include <normal_fragment_maps>', `
         vec3 wn = normalize(vGN); vec3 tx = normalize(vec3(1,0,0) - wn*wn.x), tz = cross(tx, wn);
         normal = normalize((viewMatrix * vec4(normalize(wn*max(gNrm.z,0.25) + (tx*gNrm.x + tz*gNrm.y)*0.85), 0.0)).xyz);`);

@@ -3,7 +3,8 @@ import { MapManifestRecord } from '../data/dataLoader';
 import type { RealisticAssetManager } from '../assets/assetManager';
 import { Atmosphere, SkyMood } from './atmosphere';
 import { analyticHeight, buildTerrain, fbm, GroundSet, HeightField, noise2 } from './terrain';
-import { NO_REFLECT_LAYER, Water, waveAt } from './water';
+import { FollowerMark } from './follower';
+import { NO_REFLECT_LAYER, REFLECT_ONLY_LAYER, Water, waveAt } from './water';
 import { TRAITS } from './mapTraits';
 import type { MapTrait, Region, Stage } from './mapTraits';
 import { nhaPho, nui } from './landmarks';
@@ -23,7 +24,7 @@ interface BiomeLook {
 const G = (top: string, shore: string, bed: string, rock: string, rockTint = 0xffffff, topTint = 0xffffff, shoreTint?: number): GroundSet => ({ shoreTint, top, shore, bed, rock, scale: [3.2, 3, 4, 7], rockTint, topTint });
 
 const LOOK: Record<string, BiomeLook> = {
-  SEAsiaMekong: { ground: G('leafy_grass', 'brown_mud_leaves_01', 'brown_mud_03', 'cliff_side', 0xffffff, 0xb4d880), rockAt: 0.35, shoreTop: 0.55, clarityM: 2.6, depth: 14, mood: { zenith: 0x3a74b4, horizon: 0xc2d2d4, haze: 0.0026 }, tint: 0x4a5c38, trees: [['broad', 2], ['palm', 2], ['bamboo', 3], ['banana', 2]], far: ['broad', 'palm', 'rain'], treeCount: 46, bushes: 40, grass: 5200, grassCol: 0x7f9a3e, reeds: 380, reedCol: 0x8fa04a, rocks: 7, rockKeys: ['boulder_01', 'rock_07'], water: [0.7, 0.16] },
+  SEAsiaMekong: { ground: G('leafy_grass', 'brown_mud_leaves_01', 'brown_mud_03', 'cliff_side', 0xffffff, 0xb4d880, 0x9a9c80), rockAt: 0.35, shoreTop: 0.55, clarityM: 2.6, depth: 14, mood: { zenith: 0x3a74b4, horizon: 0xc2d2d4, haze: 0.0026 }, tint: 0x51583c, trees: [['broad', 2], ['palm', 2], ['bamboo', 3], ['banana', 2]], far: ['broad', 'palm', 'rain'], treeCount: 46, bushes: 40, grass: 5200, grassCol: 0x7f9a3e, reeds: 380, reedCol: 0x8fa04a, rocks: 7, rockKeys: ['boulder_01', 'rock_07'], water: [0.7, 0.16] },
   AmazonCongo: { ground: G('forest_leaves_02', 'brown_mud_leaves_01', 'brown_mud_03', 'cliff_side', 0xd8c8b0, 0xa4c884), rockAt: 0.35, shoreTop: 0.5, clarityM: 2.2, depth: 18, mood: { zenith: 0x4a7ca8, horizon: 0xc4d0c4, haze: 0.0042 }, tint: 0x4a3f22, trees: [['rain', 4], ['palm', 1], ['banana', 2], ['broad', 2]], far: ['rain', 'broad'], treeCount: 74, bushes: 80, grass: 2600, grassCol: 0x55803a, reeds: 160, reedCol: 0x6f9040, rocks: 4, rockKeys: ['boulder_01', 'rock_moss'], water: [0.55, 0.12] },
   MangroveEstuary: { ground: G('brown_mud_leaves_01', 'brown_mud_03', 'brown_mud_03', 'cliff_side', 0xffffff, 0xd0d0b8), rockAt: 0.4, shoreTop: 0.8, clarityM: 2.4, depth: 12, mood: { zenith: 0x3f7cba, horizon: 0xc8d6d8, haze: 0.0030 }, tint: 0x4c5a40, trees: [['mangrove', 6], ['palm', 1]], far: ['mangrove', 'broad'], treeCount: 60, bushes: 26, grass: 1500, grassCol: 0x7a8f48, reeds: 220, reedCol: 0x7f9448, rocks: 2, rockKeys: ['boulder_01'], water: [0.75, 0.2] },
   TropicalCoralReef: { ground: G('leafy_grass', 'coast_sand_01', 'aerial_beach_01', 'marble_cliff_01', 0xb8b8b0, 0xbcd890, 0xf4e4c4), rockAt: 0.32, shoreTop: 2.3, clarityM: 13, depth: 22, mood: { zenith: 0x2468bc, horizon: 0xb8d6e0, haze: 0.0019 }, tint: 0x1f8f8c, trees: [['palm', 5], ['broad', 1]], far: ['palm', 'broad'], treeCount: 34, bushes: 34, grass: 1700, grassCol: 0x86a048, reeds: 0, reedCol: 0, rocks: 12, rockKeys: ['boulder_02', 'boulder_04', 'rock_09'], water: [0.85, 0.5] },
@@ -51,6 +52,7 @@ export class WorldSceneBuilder {
   public worldGroup = new THREE.Group();
   public atmosphere: Atmosphere;
   public water: Water;
+  public follower: FollowerMark;
   public platforms: Platform[] = [];
   public obstacles: Obstacle[] = [];
   public submergedSnags: THREE.Vector3[] = [];
@@ -87,6 +89,7 @@ export class WorldSceneBuilder {
   constructor(private scene: THREE.Scene, private assets: RealisticAssetManager, renderer: THREE.WebGLRenderer) {
     this.atmosphere = new Atmosphere(scene, renderer);
     this.water = new Water(scene);
+    this.follower = new FollowerMark(scene);
     scene.add(this.worldGroup);
     const T = (n: string, o: THREE.MeshStandardMaterialParameters = {}) => { const t = assets.groundTexture(n); return new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, vertexColors: true, roughness: 0.88, ...o }); };
     const V = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ vertexColors: true, ...o });
@@ -276,7 +279,15 @@ export class WorldSceneBuilder {
 
     const terrain = buildTerrain(this.field, look.ground, n => this.assets.groundTexture(n), { rockAt: look.rockAt, shoreTop: look.shoreTop });
     terrain.userData.own = terrain.userData.ownMat = true;
-    this.worldGroup.add(terrain);
+    terrain.layers.set(NO_REFLECT_LAYER);
+    // Bóng nước không cần đủ 106 nghìn tam giác: dùng bản thô, chung vật liệu.
+    const rough = buildTerrain(this.field, look.ground, n => this.assets.groundTexture(n), { rockAt: look.rockAt, shoreTop: look.shoreTop, detail: 80 });
+    (rough.material as THREE.Material).dispose();
+    rough.material = terrain.material;
+    rough.userData.own = true;
+    rough.castShadow = rough.receiveShadow = false;
+    rough.layers.set(REFLECT_ONLY_LAYER);
+    this.worldGroup.add(terrain, rough);
 
     this.spawnPoint.set(0, 0, -5.5);
     this.walkBounds = { minX: -60, maxX: 60, minZ: -38, maxZ: 40 };
@@ -310,7 +321,10 @@ export class WorldSceneBuilder {
   private lamp(x: number, y: number, z: number, power = 26) { const i = this.lampPower.length; if (i < LAMPS) { this.lamps[i].position.set(x, y, z); this.lampPower.push(power); } }
   private prop(key: string, h: number, x: number, y: number, z: number, ry = 0, shadow = true) {
     const r = this.assets.cloneProp(key, h, shadow);
-    if (r) { r.obj.position.set(x, y, z); r.obj.rotation.y = ry; this.worldGroup.add(r.obj); }
+    if (r) {
+      r.obj.position.set(x, y, z); r.obj.rotation.y = ry; this.worldGroup.add(r.obj);
+      if (h < 1.1 || y + h < 0.3 || z < -4) r.obj.traverse(o => o.layers.set(NO_REFLECT_LAYER)); // đồ nhỏ, đồ chìm: bóng nước không thấy
+    }
     return r;
   }
   private plat(x: number, z: number, w: number, d: number, topY: number, ry = 0) { this.platforms.push({ x, z, hw: w / 2, hd: d / 2, ry, topY }); }

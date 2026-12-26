@@ -51,6 +51,14 @@ export class NarakaAnglerController {
   private fov = 66;
   private pivot = new THREE.Vector3();
   private shakeAmt = 0;
+  /** Người chơi vừa chạm chuột: máy ngừng tự xoay trong chốc lát. */
+  private lookHold = 0;
+  private lookAt = new THREE.Vector3();
+  private showY = 0;
+  /** Hướng ngắm lúc ném. Máy tự xoay theo cá thì xong việc phải tự trả về đây. */
+  private aim: { yaw: number; pitch: number } | null = null;
+  /** Con cá đang theo mồi, để camera dưới nước lấy cả hai vào khung. */
+  public followFish: THREE.Vector3 | null = null;
 
   private velY = 0;
   private rollTimer = 0;
@@ -119,6 +127,7 @@ export class NarakaAnglerController {
     this.root.rotation.y = 0;
     this.yaw = 0;
     this.pitch = 0.2;
+    this.aim = null;
     this.velY = 0;
     this.isCrouching = false;
     this.rollTimer = 0;
@@ -320,6 +329,7 @@ export class NarakaAnglerController {
       return;
     }
     if (p.phase === 'ChargingCast') {
+      if (mouse.lmbUp || !mouse.lmbHeld) this.aim ??= { yaw: this.yaw, pitch: this.pitch };
       if (mouse.lmbUp || !mouse.lmbHeld) p.releaseCast(p.lastElastica.tipWorldPos, new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)), this.castElevDeg());
       return;
     }
@@ -422,7 +432,7 @@ export class NarakaAnglerController {
     else if (phase === 'LureInWater' || phase === 'BiteWindow') t = [-0.1, 1.0, 0.25, -0.55 - kick * 0.75, 0];
     else if (phase === 'FishHooked') {
       const pump = mouse.rmbHeld ? 0.28 : 0, load = Math.min(1, p.lastElastica.tipDeflectionDeg / 80);
-      t = [-0.04, 0.96, 0.2, -0.82 - pump - kick * 0.4 + Math.sin(this.clock * 21) * 0.012 * load, -p.fightLean * 0.75];
+      t = [-0.04, 0.96, 0.2, -0.82 - pump - kick * 0.4 + Math.sin(this.clock * 21) * 0.012 * load + (p.fight && p.fight.tellT > 0 ? Math.sin(this.clock * 52) * 0.035 : 0), -p.fightLean * 0.75];
       bend = -0.1 - load * 0.16 - pump * 0.3; twist = -p.fightLean * 0.35;
     } else if (this.human && !this.grounded) t[3] = -0.9;
     const rate = phase === 'LureInFlight' ? 26 : 11;
@@ -552,8 +562,13 @@ export class NarakaAnglerController {
     const ang = this.root.rotation.y + 0.35 + Math.sin(this.catchT * 0.25) * 0.25, r = 1.9 + L * 0.6;
     const eye = new THREE.Vector3(Math.sin(ang) * r, big ? 1.1 : 1.45, Math.cos(ang) * r).add(this.root.position);
     eye.y = Math.max(eye.y, this.world.sampleSurfaceWithRocks(eye.x, eye.z) + 0.4, 0.5);
-    this.camera.position.lerp(eye, 1 - Math.exp(-4 * dt));
-    this.camera.lookAt(this.root.position.x, this.root.position.y + (big ? 0.6 : 1.12), this.root.position.z);
+    // Lia máy vòng quanh người từ góc dòng cá sang góc khoe cá: không cắt cảnh, không đi xuyên người.
+    const o = this.root.position, c0 = this.camera.position, k = 1 - Math.exp(-4.5 * dt);
+    const a1 = this.lerpAngle(Math.atan2(c0.x - o.x, c0.z - o.z), ang, k), r1 = THREE.MathUtils.lerp(Math.hypot(c0.x - o.x, c0.z - o.z), r, k);
+    c0.set(o.x + Math.sin(a1) * r1, 0, o.z + Math.cos(a1) * r1).setY(Math.max(THREE.MathUtils.lerp(this.showY, eye.y, k), this.world.sampleSurfaceWithRocks(c0.x, c0.z) + 0.4));
+    this.showY = c0.y;
+    this.lookAt.lerp(eye.set(o.x, o.y + (big ? 0.6 : 1.12), o.z), 1 - Math.exp(-(2 + this.catchT * 14) * dt));
+    this.camera.lookAt(this.lookAt);
     this.setFov(damp(this.camera.fov, 44, 5, dt));
   }
 
@@ -570,6 +585,12 @@ export class NarakaAnglerController {
     this.polarizedActive = this.activeRig === 'CR_StealthSight' || this.activeRig === 'CR_CastAimOTS';
 
     const sens = 0.0022;
+    this.lookHold = Math.abs(look.x) + Math.abs(look.y) > 1 ? 1.5 : Math.max(0, this.lookHold - dt);
+    if (this.lookHold > 1.4) this.aim = null;
+    if ((p === 'Idle' || p === 'ChargingCast') && this.aim) {
+      this.yaw = this.lerpAngle(this.yaw, this.aim.yaw, 1 - Math.exp(-7 * dt));
+      this.pitch = damp(this.pitch, this.aim.pitch, 7, dt);
+    }
     if (alt) {
       this.freeYaw -= look.x * sens;
       this.freePitch = THREE.MathUtils.clamp(this.freePitch + look.y * sens, -0.7, 0.7);
@@ -584,24 +605,43 @@ export class NarakaAnglerController {
       d.y -= 1.55;
       this.yaw = this.lerpAngle(this.yaw, Math.atan2(d.x, d.z), 4.5 * dt);
       this.pitch = damp(this.pitch, THREE.MathUtils.clamp(-Math.atan2(d.y, Math.hypot(d.x, d.z)) + 0.14, -0.2, 0.65), 2.5, dt);
+    } else if (p === 'FishHooked' && !alt && this.lookHold <= 0) {
+      // Dòng cá: người câu lệch trái, cá lệch phải, cả hai cùng trong khung.
+      const d = this.physics.lurePos.clone().sub(this.pivot), far = Math.hypot(d.x, d.z);
+      this.yaw = this.lerpAngle(this.yaw, Math.atan2(d.x, d.z) + 0.17, 1 - Math.exp(-3.2 * dt));
+      this.pitch = damp(this.pitch, THREE.MathUtils.clamp(Math.atan2(1.7, far) * 1.05 + 0.05, 0.1, 0.52), 2.6, dt);
     }
 
     if (this.activeRig === 'CR_UnderwaterCam') {
+      // Nhìn ngang từ bên hông mồi, để thấy cả mồi lẫn con đang bám phía sau.
       const back = this.physics.lurePos.clone().sub(this.root.position).setY(0).normalize();
-      const eye = this.physics.lurePos.clone().addScaledVector(back, -2.2).add(new THREE.Vector3(back.z * 1.1, -0.15, -back.x * 1.1));
-      eye.y = Math.max(this.world.sampleTerrainHeight(eye.x, eye.z) + 0.35, Math.min(-0.35, eye.y));
+      const mid = this.physics.lurePos.clone(), f = this.followFish;
+      let r = 1;
+      if (f && f.distanceTo(mid) < 7) { r = 0.75 + f.distanceTo(mid) * 0.75; mid.lerp(f, 0.5); }
+      const eye = mid.clone().addScaledVector(back, -r * 0.72).add(new THREE.Vector3(back.z * r * 0.75, -0.1, -back.x * r * 0.75));
+      eye.y = Math.max(this.world.sampleTerrainHeight(eye.x, eye.z) + 0.3, Math.min(-0.3, eye.y));
       this.camera.position.lerp(eye, 1 - Math.exp(-7 * dt));
-      this.camera.lookAt(this.physics.lurePos.x, Math.min(-0.25, this.physics.lurePos.y), this.physics.lurePos.z);
-      this.setFov(damp(this.camera.fov, 70, 8, dt));
+      this.lookAt.lerp(mid.setY(Math.min(-0.25, mid.y)), 1 - Math.exp(-9 * dt));
+      this.camera.lookAt(this.lookAt);
+      this.setFov(damp(this.camera.fov, 62, 8, dt));
       return;
     }
 
     let boom = 3.3, shoulder = 0.52, height = 1.58, fov = this.baseFov;
+    // Có con đang bám mồi: mắt dồn về phía đó, khung hình khép dần lại.
+    if (this.followFish && wet) {
+      fov -= 13; shoulder = 0.8;
+      if (!alt && this.lookHold <= 0) {
+        const d = this.physics.lurePos.clone().sub(this.pivot);
+        if (Math.hypot(d.x, d.z) > 6) this.yaw = this.lerpAngle(this.yaw, Math.atan2(d.x, d.z) + 0.03, 1 - Math.exp(-1.6 * dt));
+        this.pitch = damp(this.pitch, THREE.MathUtils.clamp(Math.atan2(2, Math.hypot(d.x, d.z)), 0.05, 0.45), 1.6, dt);
+      }
+    }
     if (this.activeRig === 'CR_StealthSight') { boom = 2.7; shoulder = 0.55; height = 1.12; }
     else if (this.activeRig === 'CR_CastAimOTS') { boom = 2.4; shoulder = 0.68; height = 1.62; fov -= 6; }
     else if (this.activeRig === 'CR_DynamicFight') {
       const k = Math.min(1, this.physics.lastElastica.tipDeflectionDeg / 95);
-      boom = 3.5 + k * 0.9; shoulder = 0.85 + k * 0.3; height = 1.7; fov += k * 5;
+      boom = 4.1 + k * 0.6; shoulder = 1.05 + k * 0.1; height = 1.8; fov += this.physics.fight?.stage === 'Run' ? 4 : k * 2;
     }
     this.boom = damp(this.boom, boom, 6.5, dt);
     this.fov = damp(this.fov, fov, 6.5, dt);
@@ -625,7 +665,9 @@ export class NarakaAnglerController {
       this.shakeAmt = damp(this.shakeAmt, 0, 5, dt);
     }
     this.camera.position.copy(eye);
+    this.showY = eye.y;
     this.camera.lookAt(this.pivot.clone().addScaledVector(dir, 12));
+    this.lookAt.copy(this.pivot).addScaledVector(dir, 4);
     this.setFov(this.fov);
   }
 
