@@ -212,7 +212,7 @@ export class Trip {
   private discard(o: THREE.Object3D) { this.group.remove(o); o.traverse(q => (q as THREE.Mesh).geometry?.dispose()); }
   private stashedHere() { return this.h.world.layout.stashes.some((_, i) => this.h.prog.stashOf(`${this.h.mapId()}:${i}`).length > 0); }
   /** Về lại bến đầu, bên truy đuổi nguội. */
-  private home() { const { angler, guards, prog, physics } = this.h; physics.resetToIdle(); angler.resetPosition(); guards.stand(20); prog.setHunted(''); this.begin(false); }
+  private home() { const { angler, guards, prog, physics } = this.h; physics.resetToIdle(); angler.resetPosition(); guards.stand(10); prog.setHunted(''); this.begin(false); }
 
   // ───── Thoát, bán, màn phạt ─────
   private leave(e: ExitSpot) {

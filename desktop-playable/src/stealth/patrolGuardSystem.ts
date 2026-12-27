@@ -25,7 +25,9 @@ export interface Guard {
   /** Giây kể từ lúc bị xô ngã, -1 là đang đứng vững. */ fall: number;
 }
 
-const COS_CALM = Math.cos(THREE.MathUtils.degToRad(40)), COS_HOT = Math.cos(THREE.MathUtils.degToRad(70));
+const COS_CALM = Math.cos(THREE.MathUtils.degToRad(40)), COS_HOT = Math.cos(THREE.MathUtils.degToRad(70)), COS_SIDE = Math.cos(THREE.MathUtils.degToRad(105));
+/** Trong khoảng này (m) thì khoé mắt cũng bắt được người đứng thẳng; đang câu thì nghe được cả tiếng máy câu. */
+const SIDE_M = 7, REEL_M = 6;
 const HALF = THREE.MathUtils.degToRad(36), FAN_R = 8, FAN_A = 14, FANS = 3;
 const TORCH = new THREE.CylinderGeometry(0.022, 0.016, 0.17, 10).rotateX(Math.PI / 2), TORCH_MAT = new THREE.MeshStandardMaterial({ color: 0x22262b, roughness: 0.5, metalness: 0.6 });
 const UP = new THREE.Vector3(0, 1, 0);
@@ -109,7 +111,7 @@ export class PatrolGuardSystem {
   /** `heat` 0..3: độ nóng của vùng này sau mấy lần bị lộ. */
   public async spawnForMap(heat = 0, seed = Math.random()) {
     const token = ++this.token, L = this.world.layout, S = this.world.spawnPoint;
-    this.calm(); this.wary = 0; this.grace = L.small ? 6 : 20; this.cooldown = 3; this.sack = null;
+    this.calm(); this.wary = 0; this.grace = L.small ? 6 : 10; this.cooldown = 3; this.sack = null;
     const gltf = await this.assets.loadPerson('guard');
     if (token !== this.token) return;
     this.clear();
@@ -142,8 +144,15 @@ export class PatrolGuardSystem {
   private calm() { this.alertMeter01 = 0; this.globalState = 'Patrol'; this.chaseT = 0; this.searchT = 0; this.intel.age = 999; this.inspect = null; this.burned = null; for (const g of this.guards) { g.mood = 'patrol'; g.aware = 0; g.todo = []; g.poke = 0; g.pokeAt = null; g.goal = null; g.path = []; g.stun = 0; if (g.fall >= 0 || g === this.holder) this.standUp(g); } this.holder = null; }
   private torchOf(g: Guard) { return g.root.children.find(o => (o as THREE.Mesh).geometry === TORCH)!; }
   private standUp(g: Guard) { g.fall = -1; g.human.root.rotation.x = 0; g.human.root.position.set(0, 0, 0); this.torchOf(g).visible = true; }
-  /** Sau khi bị bắt hoặc thoát hẳn: ai về chỗ nấy, cho người chơi vài giây thở. */
-  public stand(sec = 12) { this.calm(); this.wary = 0; this.grace = sec; this.cooldown = 4; this.sack = null; }
+  /** Sau khi bị bắt hoặc thoát hẳn: ai về chỗ nấy, cho người chơi vài giây thở. Ai đang ở sát bến thì về đầu xa của tuyến, chứ không đứng cạnh mà làm ngơ. */
+  public stand(sec = 12) {
+    this.calm(); const S = this.world.spawnPoint;
+    if (sec > 0 && !this.world.layout.small) for (const g of this.guards) if (hyp(g.root.position, S) < 45) {
+      let s = 0; g.route.forEach((p, i) => { if (hyp(p, S) > hyp(g.route[s], S)) s = i; });
+      const p = g.route[s]; g.root.position.set(p.x, this.world.sampleSurfaceWithRocks(p.x, p.z), p.z); g.wp = (s + 1) % g.route.length; g.wait = 0; g.sx = p.x; g.sz = p.z;
+    }
+    this.wary = 0; this.grace = sec; this.cooldown = 4; this.sack = null;
+  }
   private bark(l: string[], g?: Guard) { if (this.barkT > 0) return; this.barkT = 2.2; this.onBark?.(pick(l), g ? Math.hypot(g.root.position.x - this.px, g.root.position.z - this.pz) : 0); }
   private px = 0; private pz = 0;
 
@@ -182,7 +191,8 @@ export class PatrolGuardSystem {
     if (p.reeds && d > (g.mood === 'chase' && g.sees ? 4 : 0.8)) return false; // thấy chui vào thì vẫn biết, còn đi ngang thì không
     if (d > range * (p.swimming ? 0.62 : 1)) return false;
     const yaw = g.root.rotation.y + g.lookYaw;
-    if (d > 1.2 && (Math.sin(yaw) * dx + Math.cos(yaw) * dz) / d < cosHalf) return false;
+    const wide = d > SIDE_M ? cosHalf : Math.min(cosHalf, p.crouching ? COS_HOT : COS_SIDE);
+    if (d > (p.crouching ? 1.2 : 2.2) && (Math.sin(yaw) * dx + Math.cos(yaw) * dz) / d < wide) return false;
     return this.world.lineOfSight(gp, p.pos, p.swimming ? 1.45 : p.crouching ? 0.75 : 1.5);
   }
 
@@ -210,7 +220,8 @@ export class PatrolGuardSystem {
       } else {
         g.aware = Math.max(0, g.aware - dt * (hot ? 0.12 : 0.17));
         // Bước chân: chạy nghe xa, đi khom gần như không nghe
-        if ((g.hearT -= dt) <= 0 && this.grace <= 0 && !p.crouching && !p.hidden && d < Math.min(15, p.noiseM * 0.6)) { g.hearT = 0.7; g.aware = Math.min(0.9, g.aware + 0.2); g.doubt = { x: p.pos.x, z: p.pos.z }; if (hot) { I.x = p.pos.x; I.z = p.pos.z; I.age = Math.min(I.age, 1); } else if (g.mood === 'patrol' && g.aware > 0.35) { g.mood = 'look'; g.goal = null; g.wait = 0; this.bark(SAY.what, g); } }
+        const ear = Math.max(p.crouching ? 0 : Math.min(15, p.noiseM * 0.6), p.fishing && !p.reeds ? REEL_M * (p.crouching ? 0.5 : 1) * this.fx.noise : 0);
+        if ((g.hearT -= dt) <= 0 && this.grace <= 0 && !p.hidden && d < ear) { g.hearT = 0.7; g.aware = Math.min(0.9, g.aware + 0.2); g.doubt = { x: p.pos.x, z: p.pos.z }; if (hot) { I.x = p.pos.x; I.z = p.pos.z; I.age = Math.min(I.age, 1); } else if (g.mood === 'patrol' && g.aware > 0.35) { g.mood = 'look'; g.goal = null; g.wait = 0; this.bark(SAY.what, g); } }
       }
       top = Math.max(top, g.aware);
       this.think(g, order, dt, p, d);
@@ -313,7 +324,8 @@ export class PatrolGuardSystem {
         const blind = !this.seenNow && I.age > 1.2, spr = !blind && g.burst > 0 && (d < 26 || !g.sees); g.burst = spr ? g.burst - dt : Math.min(4.5, g.burst + dt * 0.45); if (g.burst <= 0) g.burst = -2.5;
         g.speed = (g.wake > 0 ? 1.5 : spr ? 6.3 : blind ? 4.1 : 5.1) * this.tune.speed; g.wake -= dt;
         const reach = Math.abs(p.pos.y - gp.y) < 1.7 && !p.hidden && !p.boating && !(p.swimming && p.pos.y < -1.2 && this.world.sampleTerrainHeight(p.pos.x, p.pos.z) < -1.6);
-        if (d < 1.35 && reach && (g.sees || !p.reeds)) this.grab('guard', g);
+        const still = Math.hypot(p.vel.x, p.vel.z) < 0.5; // đứng yên thì với tay là túm được, kể cả khi vướng mép đá
+        if (d < (still ? 1.9 : 1.35) && reach && (g.sees || !p.reeds)) this.grab('guard', g);
         else if (p.hidden && p.hidden === this.burned && Math.hypot(p.hidden.x - gp.x, p.hidden.z - gp.z) < p.hidden.r + 1.4) this.grab('guard', g);
         return;
       }
@@ -351,7 +363,7 @@ export class PatrolGuardSystem {
 
   private step(g: Guard, ax: number, az: number, v: number, dt: number) {
     const gp = g.root.position, nx = gp.x + ax * v * dt, nz = gp.z + az * v * dt, ny = this.world.sampleSurfaceWithRocks(nx, nz);
-    if (ny < (g.mood === 'chase' ? -0.95 : -0.42) || ny - gp.y > 0.8 || this.world.blocked(nx, nz, Math.max(gp.y, ny))) return false;
+    if (ny < (g.mood === 'chase' ? -1.25 : -0.42) || ny - gp.y > 0.8 || this.world.blocked(nx, nz, Math.max(gp.y, ny))) return false;
     gp.set(nx, gp.y + (ny - gp.y) * Math.min(1, 14 * dt), nz);
     return true;
   }
@@ -359,16 +371,17 @@ export class PatrolGuardSystem {
     const gp = g.root.position, t = g.goal; let v = g.speed;
     g.lookYaw += ((g.mood === 'chase' ? 0 : v < 0.1 ? Math.sin(this.clock * 1.15 + g.id) * 0.9 : g.mood === 'search' ? Math.sin(this.clock * 1.8 + g.id) * 0.5 : Math.sin(this.clock * 0.5 + g.id) * 0.22) - g.lookYaw) * Math.min(1, 3 * dt);
     if (!t || v < 0.05) { g.speed = 0; g.stuckT = 0; return; }
-    const nav = this.world.nav, direct = this.world.layout.small || (hyp(gp, t) < 16 && nav.clear(gp.x, gp.z, t.x, t.z)) || (g.sees && hyp(gp, t) < 5);
+    const nav = this.world.nav, direct = this.world.layout.small || (hyp(gp, t) < 16 && nav.clear(gp.x, gp.z, t.x, t.z)) || (g.sees && hyp(gp, t) < (g.mood === 'chase' ? 9 : 5)); // thấy rõ trước mặt thì lội thẳng ra, lưới đường đi chỉ có trên bờ
     let to: P2 = t;
     if (!direct) {
       g.pathT -= dt;
       if ((g.pathT <= 0 || (!g.path.length && g.pathT < 0.6)) && this.pathBudget > 0 && (!g.path.length || hyp(g.pathFor, t) > 1.8)) {
         this.pathBudget--; g.pathT = g.mood === 'chase' ? 0.55 : 1.5; g.pathFor = { ...t }; const q = nav.path(gp.x, gp.z, t.x, t.z); g.path = q ?? []; g.pi = q && q.length > 1 ? 1 : 0; if (!q) g.fails++;
       }
-      if (!g.path.length) { g.speed = 0; return; }
       while (g.pi < g.path.length - 1 && hyp(gp, g.path[g.pi]) < 0.9) g.pi++;
-      to = g.path[g.pi];
+      // Hết đường (lưới đi chỉ có trên bờ) mà người bị rượt đã ở gần thì cứ lội thẳng ra, không đứng trên bờ nhìn
+      const end = !g.path.length || (g.pi >= g.path.length - 1 && hyp(gp, g.path[g.pi]) < 0.9);
+      if (!(end && g.mood === 'chase' && hyp(gp, t) < 9)) { if (!g.path.length) { g.speed = 0; return; } to = g.path[g.pi]; }
     } else { g.path = []; g.pathT = 0; }
     const dx = to.x - gp.x, dz = to.z - gp.z, d = Math.hypot(dx, dz);
     if (d < 0.35) { if (!direct && g.pi >= g.path.length - 1) { g.fails++; g.path = []; } g.speed = 0; return; }

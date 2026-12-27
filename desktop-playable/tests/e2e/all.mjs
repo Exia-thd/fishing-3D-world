@@ -16,7 +16,7 @@ const run = ([f, ...a]) => new Promise(done => {
 const P = 12, map = i => ['maps.mjs', String(i), String(P)], chase = (...b) => ['chase.mjs', b.join(','), '10'];
 const waves = [
   [['feel.mjs']], [['heist.mjs'], ['skills.mjs']],
-  [['guards.mjs'], ['catch.mjs'], ['pursuit.mjs']], [['scuffle.mjs']],
+  [['guards.mjs'], ['catch.mjs'], ['pursuit.mjs']], [['scuffle.mjs'], ['patrol.mjs'], ['reach.mjs']],
   [['leak.mjs'], ['rhythm.mjs'], ['fightcam.mjs']],
   ...Array.from({ length: P / 2 }, (_, i) => [map(i * 2 + 1), map(i * 2 + 2)]),
   ...['SEAsiaMekong NordicFjord', 'UrbanHarbor ArcticIceTundra', 'AmazonCongo SurfAndRock', 'AlpineMountainStream MangroveEstuary', 'EuropeanCarpRiver TropicalCoralReef', 'NorthAmericaTemperate'].map(l => l.split(' ').map(b => chase(b))),

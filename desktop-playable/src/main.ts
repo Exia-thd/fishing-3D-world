@@ -196,7 +196,7 @@ async function bootstrap() {
     const over = prog.state.night.active && fwd >= (6 - from + 24) % 24;
     eco.timeOfDay = h; menus.show('none');
     if (over) settleDawn(); else lock();
-    watchClock(); guards.stand(20); angler.resetPosition();
+    watchClock(); guards.stand(10); angler.resetPosition();
   };
 
   // ───── Bản đồ ─────
@@ -294,6 +294,7 @@ async function bootstrap() {
       case 'BracketLeft': sonar.adjustRange(-15); break;
       case 'BracketRight': sonar.adjustRange(15); break;
       case 'KeyJ': hud.showQuests = !hud.showQuests; break;
+      case 'KeyH': cfg.quickKeys = !cfg.quickKeys; prog.saveSettings(); break;
       case 'KeyU': angler.underwaterToggle = !angler.underwaterToggle; break;
       case 'Backquote': angler.lockOnEnabled = !angler.lockOnEnabled; break;
       case 'KeyQ': angler.markCastSpot(); break;

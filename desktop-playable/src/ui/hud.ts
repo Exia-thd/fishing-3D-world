@@ -52,6 +52,7 @@ const HTML = `
   <svg class="arc" id="h-arc" viewBox="0 0 200 40"><path d="M10 12 Q100 52 190 12" pathLength="100"/><path id="h-arc-v" d="M10 12 Q100 52 190 12" pathLength="100"/></svg>
   <div class="bl" id="h-body"><span id="h-pose"></span><i id="h-sta-w"><u id="h-sta"></u></i><i id="h-air-w" class="air"><u id="h-air"></u></i></div>
   <div class="bc"><div class="guide" id="action-guide"></div><div class="slots" id="h-slots"></div></div>
+  <div class="quick" id="h-quick"></div>
   <div class="br" id="h-tackle"></div>
   <div class="card" id="h-card"></div>
 </div>
@@ -184,6 +185,8 @@ export class Hud {
     this.set('h-tackle', `<div>${esc(p.active.lure.name)}</div><div>${wet ? `Dây ra ${p.paidOutLineM.toFixed(0)} m · ` : ''}Côn ${sp.effectiveDragKg.toFixed(1)} kg</div>${sp.isDepletionWarning ? '<div class="bad">Sắp hết dây trong ống</div>' : ''}${sp.isOverheating ? `<div class="bad">Bố thắng nóng ${sp.dragTempC.toFixed(0)}°C</div>` : ''}${p.abrasionWear01 > 0.15 ? `<div class="bad">Dây xước ${(p.abrasionWear01 * 100).toFixed(0)}%</div>` : ''}`);
     this.on('h-sonar', this.showSonar && (all || (wet && !p.fight)));
     this.guide(p, fish, angler, chase, st.basket.length);
+    this.on('h-quick', !angler.showingCatch && !angler.grip);
+    this.set('h-quick', st.settings.quickKeys ? this.quick(p, fish, angler, chase, st.basket.length, trip.canFish) : '<div><kbd>H</kbd>Hiện phím</div>');
 
     const f = p.fight;
     if (f && fish.heroSpecies) {
@@ -197,6 +200,24 @@ export class Hud {
       this.set('h-f-tip', fish.heroLandable ? '<kbd>E</kbd> Vớt cá!' : f.stage === 'Run' ? 'Cá chạy: thả chuột trái, để máy nhả dây' : f.stage === 'Struggle' ? `Ghì cần sang ${f.lateral > 0 ? 'trái <kbd>A</kbd>' : 'phải <kbd>D</kbd>'}, thu từng nhịp` : 'Cá mệt: giữ chuột trái thu nhanh');
       this.on('h-f-tip', fish.heroLandable, 'land');
     }
+  }
+
+  /** Bảng phím nhanh: chỉ liệt kê phím dùng được ngay lúc này, dòng đầu là việc nên làm nhất. */
+  private quick(p: FishingPhysicsEngine, fish: TwoTierFishSystem, a: NarakaAnglerController, chase: boolean, sack: number, canFish: boolean) {
+    const r: [string, string][] = [], wet = p.phase === 'LureInWater' || p.phase === 'LureInFlight' || p.phase === 'Winding', sit = !!a.skiff;
+    if (a.hidden) r.push(['E', 'Chui ra'], ['Space', 'Giữ: nín thở']);
+    else if (a.swimming) r.push(['W A S D', 'Bơi'], ['C', a.diving ? 'Ngoi lên' : 'Lặn'], ['Space', 'Trèo lên bờ']);
+    else if (p.fight) { if (fish.heroLandable) r.push(['E', 'Vớt cá']); r.push(['Chuột trái', 'Giữ: thu dây'], ['A D', 'Ghì cần']); if (!fish.heroLandable) r.push(['E', 'Đỡ cú lắc đầu']); r.push(['Lăn chuột', 'Chỉnh côn'], ['X', 'Cắt dây, bỏ cá']); }
+    else if (p.phase === 'BiteWindow') r.push(p.active.lure.hookType === 'CircleHook' ? ['Chuột trái', 'Giữ: đóng lưỡi'] : ['Chuột phải', 'Đóng lưỡi'], ['X', 'Thu dây, cất cần']);
+    else {
+      if (chase && !sit) r.push(['Shift', wet ? 'Chạy, tự thu dây' : 'Giữ: chạy']);
+      if (wet) r.push(['Chuột trái', 'Giữ: thu dây'], ['Chuột phải', 'Nhấp mồi'], ['X', 'Thu nhanh, cất cần'], ['U', 'Nhìn dưới nước']);
+      else if (canFish && a.rodStashed) r.push(['X', 'Rút cần ra']);
+      else if (canFish && !chase) r.push(['Chuột trái', 'Giữ rồi thả: ném'], ['1 – 4', 'Đổi bộ cần'], ['X', 'Cất cần']);
+      if (sit) r.push(['W A D', 'Chèo, lái'], ['E', 'Xuống xuồng']);
+      else { if (!chase) r.push(['Shift', wet ? 'Chạy, tự thu dây' : 'Giữ: chạy']); r.push(['C', a.isCrouching ? 'Đứng dậy' : 'Cúi, đi êm'], ['R', 'Ném đá nhử']); if (sack) r.push(['Z', 'Quẳng bao cá']); }
+    }
+    return r.map(([k, t]) => `<div><kbd>${k}</kbd>${t}</div>`).join('') + (chase || p.fight ? '' : '<p><kbd>M</kbd>Bản đồ <kbd>B</kbd>Cửa hàng <kbd>N</kbd>Nâng cấp</p><p><kbd>F</kbd>Sổ cá <kbd>O</kbd>Cài đặt <kbd>H</kbd>Ẩn bảng</p>');
   }
 
   private guide(p: FishingPhysicsEngine, fish: TwoTierFishSystem, a: NarakaAnglerController, chase: boolean, sack: number) {

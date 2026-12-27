@@ -6,7 +6,7 @@ Bản chính là `desktop-playable` (Three.js + Electron). Bản Unity trong `As
 
 ## Chơi
 
-Mở `release-win-x64\v8.2.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+Mở `release-win-x64\v8.3.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
 
 ## Một chuyến câu trộm
 
@@ -56,6 +56,7 @@ Khi dòng, cá ra dấu khoảng 0,7 giây trước khi phóng chạy, đổi h�
 | `L` / `V` / `K` / `[` `]` | Sonar: bật, đổi chế độ, khoá chỗ, đổi tầm quét |
 | `U` | Nhìn dưới nước theo mồi |
 | `M` / `B` / `N` / `F` / `O` | Bản đồ, cửa hàng, nâng cấp và mức khó, sổ cá, cài đặt |
+| `H` | Ẩn hiện bảng phím nhanh bên phải màn hình |
 | `J` / `Esc` | Ẩn hiện nhiệm vụ, tạm dừng |
 
 ## Phát triển
