@@ -15,12 +15,14 @@ export interface PanelButton { label: string; act: () => void; dim?: boolean }
 export interface Panel { title: string; body: string; tone?: 'bad' | 'good' | 'plain'; buttons: PanelButton[] }
 export interface TripHost {
   world: WorldSceneBuilder; angler: NarakaAnglerController; guards: PatrolGuardSystem; prog: Progression; physics: FishingPhysicsEngine; eco: EcoWeatherEngine; fish: TwoTierFishSystem; scene: THREE.Scene;
-  mapId: () => string; toast: (m: string, k?: EventKind, sec?: number) => void; panel: (p: Panel) => void; sound: (k: 'coin' | 'grab' | 'free' | 'throw' | 'land' | 'pick') => void;
+  mapId: () => string; toast: (m: string, k?: EventKind, sec?: number) => void; panel: (p: Panel) => void; sound: (k: 'coin' | 'grab' | 'free' | 'throw' | 'land' | 'pick' | 'tug' | 'fall') => void;
   loadoutChanged: () => void; openMap: () => void; reload: () => void;
 }
 export interface Prompt { text: string; hold01: number }
 interface Flying { m: THREE.Mesh; v: THREE.Vector3; t: number }
 
+/** Giây thấy mình bị ghì xuống trước khi hiện bảng chọn. */
+const HELD_SEC = 1.1;
 const EXIT_SEC = 2.2, TRASH = 12;
 const dist = (a: { x: number; z: number }, x: number, z: number) => Math.hypot(a.x - x, a.z - z);
 const ROCK = new THREE.DodecahedronGeometry(0.09), ROCK_MAT = new THREE.MeshStandardMaterial({ color: 0x8a8478, roughness: 0.95 });
@@ -39,6 +41,8 @@ export class Trip {
   private tipNext = false;
   private group = new THREE.Group();
   private holdT = 0; private mashN = 0; private mashT = 0; private freed = 0; private rockT = 0; private spotted = false; private longest = 0;
+  /** Đã bị giữ chặt: đếm nốt mấy nhịp rồi mới hiện bảng chọn. */
+  private heldT = 0;
   private sackMesh: THREE.Object3D | null = null; private sackFish: BasketFish[] = [];
   private rocks: Flying[] = [];
   private sense: PlayerSense | null = null;
@@ -60,7 +64,7 @@ export class Trip {
   /** Gọi mỗi khi vào bản đồ hoặc bắt đầu chuyến mới ở cùng chỗ. */
   public begin(freshMap: boolean) {
     const { world: W, prog } = this.h;
-    this.freed = 0; this.spotted = false; this.longest = 0; this.mash = null; this.prompt = null; this.holdT = 0; this.knowsWatched = this.tipNext || prog.fx.intel >= 1; this.tipNext = false;
+    this.freed = 0; this.spotted = false; this.longest = 0; this.mash = null; this.heldT = 0; this.prompt = null; this.holdT = 0; this.knowsWatched = this.tipNext || prog.fx.intel >= 1; this.tipNext = false;
     this.clearSack(); for (const r of this.rocks) this.h.scene.remove(r.m); this.rocks = [];
     this.h.angler.coldWater = W.biomeId === 'ArcticIceTundra' || W.biomeId === 'NordicFjord';
     if (freshMap) { for (const s of this.skiffs) this.discard(s.obj); this.skiffs = []; }
@@ -106,6 +110,8 @@ export class Trip {
     for (const s of this.skiffs) if (a.skiff !== s) { s.obj.position.set(s.x, W.waveHeight(s.x, s.z) + 0.04, s.z); s.obj.rotation.set(0, s.ry, 0); }
     this.tickRocks(dt);
     if (this.mash) { this.tickMash(dt, pressed); return; }
+    if (this.heldT > 0) { if ((this.heldT -= dt) <= 0) { this.heldT = 0; this.choose('guard'); } return; }
+    if (a.grip) return;
     if (a.showingCatch || physics.phase === 'FishHooked' || physics.phase === 'BiteWindow') { this.holdT = 0; return; }
     if (guards.watchedExit >= 0 && !this.knowsWatched) { const e = W.layout.exits[guards.watchedExit]; if (dist(e, p.x, p.z) < 42) { this.knowsWatched = true; this.h.toast(`${e.name} đang có người canh. Tìm lối khác, hoặc dụ họ đi chỗ khác.`, 'alert', 6); } }
 
@@ -178,20 +184,20 @@ export class Trip {
   // ───── Bị tóm ─────
   private caught(by: 'guard' | 'boat') {
     const { angler: a, physics } = this.h;
-    if (this.mash) return;
+    if (this.mash || this.heldT > 0) return;
     physics.resetToIdle(); a.leaveHide(); if (by === 'guard') a.leaveSkiff();
-    a.frozen = true; a.shake(0.8); this.h.sound('grab');
-    if (by === 'guard' && this.freed < this.h.prog.fx.frees) { this.freed++; this.mashN = 0; this.mashT = 2.2; this.mash = { left01: 1, done01: 0 }; }
-    else this.choose(by);
+    a.frozen = true; a.shake(0.8); this.h.sound('grab'); const can = this.freed < this.h.prog.fx.frees, q = this.h.guards.holder; if (q) a.startGrip(q.root.position, !can);
+    if (by === 'guard' && can) { this.freed++; this.mashN = 0; this.mashT = 2.2; this.mash = { left01: 1, done01: 0 }; }
+    else if (q) this.heldT = HELD_SEC; else this.choose(by);
   }
   private tickMash(dt: number, pressed: Set<string>) {
-    if (pressed.delete('KeyE')) this.mashN++;
+    if (pressed.delete('KeyE')) { this.mashN++; this.h.angler.yank(); this.h.sound('tug'); }
     this.mashT -= dt; this.mash = { left01: Math.max(0, this.mashT / 2.2), done01: Math.min(1, this.mashN / this.h.prog.fx.mash) };
     if (this.mashN >= this.h.prog.fx.mash) { this.mash = null; this.breakFree(3.8, 5); this.h.toast('Giằng ra được rồi, chạy!' + (this.freed < this.h.prog.fx.frees ? '' : ' Lần sau họ giữ chặt hơn.'), 'good'); }
-    else if (this.mashT <= 0) { this.mash = null; this.choose('guard'); }
+    else if (this.mashT <= 0) { this.mash = null; const g = this.h.angler.grip; if (g) { g.phase = 'held'; g.t = 0; this.heldT = HELD_SEC; } else this.choose('guard'); }
   }
   private breakFree(stun: number, boost: number) {
-    const a = this.h.angler; a.frozen = false; a.boostT = boost; a.stamina = Math.max(a.stamina, 60); a.exhausted = false; this.h.guards.shove(a.root.position, stun); this.h.sound('free');
+    const a = this.h.angler, fell = !!this.h.guards.holder; a.endGrip(); a.boostT = boost; a.stamina = Math.max(a.stamina, 60); a.exhausted = false; this.h.guards.shove(a.root.position, stun); this.h.sound('free'); if (fell) this.h.sound('fall');
   }
   private choose(by: 'guard' | 'boat') {
     this.losses++; this.h.guards.mercy = this.losses >= 2 ? 1.4 : 1;

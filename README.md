@@ -6,7 +6,7 @@ Bản chính là `desktop-playable` (Three.js + Electron). Bản Unity trong `As
 
 ## Chơi
 
-Mở `release-win-x64\v8.1.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+Mở `release-win-x64\v8.2.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
 
 ## Một chuyến câu trộm
 
@@ -15,7 +15,7 @@ Vào bờ, câu, rồi mang cá ra một trong bốn lối thoát mới bán đ�
 - **Bảo vệ** nhìn thấy, nghe thấy, gọi bộ đàm, chạy chặn đầu và lục chỗ nấp quanh nơi mất dấu. Họ không biết vị trí của bạn nếu không thấy và không nghe.
 - **Trốn:** khuất mắt họ, chạy thêm một đoạn rồi mới chui vào ống cống, gầm sàn, thuyền úp, hoặc cúi trong bụi rậm. Có người lục thì giữ `Space` nín thở.
 - **Drone** soi dọc bờ, ban đêm thấy thân nhiệt xuyên bụi rậm; mái che, tán cây và lặn thì nó không thấy. **Ca nô** không vào được chỗ cạn.
-- **Bị níu áo** thì đập `E` để giằng ra, mỗi chuyến một lần. Quẳng bao cá (`Z`) giữ chân người đuổi, ném đá (`R`) dụ họ đi chỗ khác.
+- **Bị níu áo** thì đập `E` để giằng ra, mỗi chuyến một lần. Giằng được thì người gác ngã, chậm tay thì bị ghì xuống. Quẳng bao cá (`Z`) giữ chân người đuổi, ném đá (`R`) dụ họ đi chỗ khác.
 - **Mỗi đêm một chỉ tiêu** (18:00 tới 6:00, giờ trong game). Hụt thì nợ, hụt hai đêm liền bị giữ một bộ cần, ba đêm liền vào màn phạt: lao động công ích hoặc chuyến trả nợ. Không bao giờ mất cấp, sổ cá, bản đồ hay đồ đã mua. Không thích thì bật "Câu thong thả" trong Cài đặt.
 
 ### Mức khó và nâng cấp (`N`)
@@ -44,7 +44,8 @@ Khi dòng, cá ra dấu khoảng 0,7 giây trước khi phóng chạy, đổi h�
 | `W A S D`, `Space` | Đi, nhảy; ra chỗ sâu thì bơi; đang nấp thì `Space` là nín thở |
 | `Shift` | Giữ để chạy, bấm đúp để lộn |
 | `C` | Cúi, đi êm và khó bị thấy; đang bơi thì lặn |
-| `X` | Cất hoặc rút cần |
+| `X` | Cất hoặc rút cần. Dây còn ngoài nước thì thu thật nhanh rồi cất, đang mắc cá thì cắt dây |
+| `Shift` + chạy | Dây còn ngoài nước thì tự thu nhanh, cần vẫn cầm trên tay |
 | Chuột trái | Giữ rồi thả để ném; giữ để thu dây |
 | Chuột phải | Nhấp mồi, giật đóng lưỡi, ghì cần |
 | `A` / `D` khi dòng cá | Ghì cần ngược hướng cá |

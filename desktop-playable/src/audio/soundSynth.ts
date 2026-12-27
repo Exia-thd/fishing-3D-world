@@ -193,6 +193,9 @@ export class FishingAudioSynth {
   public playRadio() { this.burst(0.06, 3400, 1800, 0.12); for (let i = 0; i < 7; i++) this.tone('square', 320 + Math.random() * 240, 300 + Math.random() * 160, 0.012, 0.14 + i * 0.1, 0.07); this.tone('sine', 1500, 1500, 0.03, 0.92, 0.08); }
   public playGrab() { this.burst(0.2, 900, 140, 0.22); this.tone('triangle', 150, 60, 0.2, 0, 0.2); }
   public playFree() { this.burst(0.16, 1800, 300, 0.2); this.tone('triangle', 240, 480, 0.08, 0, 0.18); }
+  /** Vải áo bị giật: sột soạt ngắn, mỗi lần một cao độ. */
+  public playTug() { const k = 0.85 + Math.random() * 0.4; this.burst(0.13, 2400 * k, 500, 0.11); this.tone('triangle', 130 * k, 80, 0.09, 0, 0.09); }
+  public playFall() { this.burst(0.26, 520, 70, 0.3); this.tone('sine', 95, 38, 0.24, 0.05, 0.22); }
   public playThrow() { this.burst(0.06, 900, 2200, 0.16); }
   public playPick() { this.burst(0.08, 1300, 500, 0.08); this.tone('triangle', 260, 180, 0.05, 0.02, 0.06); }
 

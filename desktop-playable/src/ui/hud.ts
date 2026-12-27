@@ -201,9 +201,12 @@ export class Hud {
 
   private guide(p: FishingPhysicsEngine, fish: TwoTierFishSystem, a: NarakaAnglerController, chase: boolean, sack: number) {
     let t = '';
-    if (a.showingCatch) t = '';
+    if (a.showingCatch || a.grip) t = '';
     else if (a.hidden) t = 'Ngồi im trong này. Có người lục thì giữ <kbd>Space</kbd>';
     else if (a.swimming) t = a.diving ? '<kbd>C</kbd> Ngoi lên' : '<kbd>C</kbd> Lặn để tránh đèn · <kbd>Space</kbd> trèo lên bờ cao';
+    else if (chase && p.phase === 'FishHooked') t = '<kbd>X</kbd> Cắt dây bỏ cá mà chạy';
+    else if (chase && (p.phase === 'LureInWater' || p.phase === 'BiteWindow' || p.phase === 'LureInFlight')) t = '<kbd>Shift</kbd> Chạy, dây tự thu nhanh · <kbd>X</kbd> thu dây và cất cần';
+    else if (p.phase === 'Winding') t = 'Đang thu dây…';
     else if (chase) t = `<kbd>Shift</kbd> Chạy · <kbd>C</kbd> cúi trong bụi lau · <kbd>R</kbd> ném đá${sack ? ' · <kbd>Z</kbd> quẳng bao cá' : ''}`;
     else if (a.skiff && p.phase === 'Idle' && Math.abs(a.skiff.v) < 1 && this.coach.show('skiff')) t = '<kbd>W</kbd><kbd>A</kbd><kbd>D</kbd> chèo và lái · chuột trái ném cần · <kbd>E</kbd> xuống xuồng';
     else if (a.rodStashed) t = '<kbd>X</kbd> Rút cần ra câu tiếp';
@@ -211,7 +214,7 @@ export class Hud {
     else if (p.phase === 'LureInWater') {
       if (fish.following) { if (this.coach.show('follow')) t = `Có cá bám theo mồi: ${RHYTHM_VI[fish.heroRhythm]}`; }
       else if (p.nibbleTimer > 0) t = this.coach.show('follow') ? 'Cá đang rỉa, đợi phao chìm hẳn' : '';
-      else if (this.coach.show('work')) t = 'Chuột trái: thu dây · chuột phải: nhấp mồi · <kbd>U</kbd> nhìn dưới nước';
+      else if (this.coach.show('work')) t = 'Chuột trái: thu dây · chuột phải: nhấp mồi · <kbd>X</kbd> thu nhanh, cất cần';
     } else if (p.fight && fish.heroLandable) t = '<kbd>E</kbd> Vớt cá';
     else if (p.fight && !this.coach.always) {
       const f = p.fight, k = f.stage === 'Run' ? 'run' : f.stage === 'Struggle' ? 'lean' : 'tired';

@@ -108,12 +108,15 @@ export type AnglingPhase =
   | 'Idle'
   | 'ChargingCast'
   | 'LureInFlight'
+  | 'Winding'
   | 'LureInWater'
   | 'BiteWindow'
   | 'FishHooked';
 
 export const FIXED_DT = 1 / 120;
 const GRAVITY = 9.80665;
+/** Tốc độ thu dây khi bỏ chạy (m/s). */
+const WIND_MPS = 15;
 const AIR_DENSITY = 1.225;
 
 export function createDefaultSlots(): TackleLoadout[] {
@@ -735,6 +738,13 @@ export class FishingPhysicsEngine {
     return true;
   }
 
+  /** Thu dây thật nhanh để chạy: mồi lướt trên mặt nước về, không câu kéo gì nữa. */
+  public quickWind(): boolean {
+    if (this.phase !== 'LureInFlight' && this.phase !== 'LureInWater' && this.phase !== 'BiteWindow') return false;
+    this.phase = 'Winding'; this.nibbleTimer = 0; this.isReeling = this.isPumping = false; this.dcWhinePitch = 0;
+    return true;
+  }
+
   public resetToIdle() {
     this.phase = 'Idle';
     this.paidOutLineM = 0;
@@ -839,6 +849,20 @@ export class FishingPhysicsEngine {
           'info'
         );
       }
+      return;
+    }
+
+    if (this.phase === 'Winding') {
+      const to = rodTipApprox.clone().sub(this.lurePos), dist = to.length();
+      if (dist < 1.6) { this.resetToIdle(); return; }
+      // Cộng thêm quãng còn lại để dây dài hay ngắn cũng về trong khoảng hai giây, kể cả khi đang chạy ra xa.
+      this.lureVel.copy(to).multiplyScalar((WIND_MPS + dist * 0.35) / dist);
+      this.lurePos.addScaledVector(this.lureVel, FIXED_DT);
+      const bed = this.world.bedHeight(this.lurePos.x, this.lurePos.z);
+      this.lurePos.y = Math.max(this.lurePos.y, bed + 0.08, dist > 6 ? -0.05 : -9);
+      this.paidOutLineM = dist; this.remainingLineM = Math.max(0, this.active.reel.lineCapacityM - dist);
+      this.lineTensionKg = 1.6;
+      this.lastElastica = solveRodElastica(this.active.rod, rodButtPos, rodButtQuat, this.lurePos.clone().sub(rodTipApprox).normalize().multiplyScalar(1.6 * GRAVITY));
       return;
     }
 

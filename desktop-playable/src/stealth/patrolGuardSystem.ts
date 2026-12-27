@@ -4,6 +4,7 @@ import { NO_REFLECT_LAYER } from '../world/water';
 import type { WorldSceneBuilder } from '../world/worldBuilder';
 import { DIFFICULTIES, Difficulty, NO_PERKS, PerkFx } from '../progress/perks';
 import type { HideSpot } from '../world/zones';
+import type { Grip } from '../character/anglerController';
 import { Humanoid } from '../character/humanoid';
 import { Drone } from './drone';
 import { Emitter, LightPool } from './lights';
@@ -21,11 +22,13 @@ export interface Guard {
   /** Danh sách chỗ phải lục, và đang lục dở. */
   todo: { p: P2; hide: HideSpot | null }[]; poke: number; pokeAt: HideSpot | null; pokeNoise: number;
   stun: number; stuckT: number; sx: number; sz: number; animT: number; shadow: boolean; hearT: number; doubt: P2; /** Giây đứng hô hoán trước khi co giò đuổi. */ wake: number;
+  /** Giây kể từ lúc bị xô ngã, -1 là đang đứng vững. */ fall: number;
 }
 
 const COS_CALM = Math.cos(THREE.MathUtils.degToRad(40)), COS_HOT = Math.cos(THREE.MathUtils.degToRad(70));
 const HALF = THREE.MathUtils.degToRad(36), FAN_R = 8, FAN_A = 14, FANS = 3;
 const TORCH = new THREE.CylinderGeometry(0.022, 0.016, 0.17, 10).rotateX(Math.PI / 2), TORCH_MAT = new THREE.MeshStandardMaterial({ color: 0x22262b, roughness: 0.5, metalness: 0.6 });
+const UP = new THREE.Vector3(0, 1, 0);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), hyp = (a: P2, b: P2) => Math.hypot(a.x - b.x, a.z - b.z);
 const pick = <T,>(l: T[]) => l[Math.floor(Math.random() * l.length)];
 const SAY = {
@@ -64,6 +67,9 @@ export class PatrolGuardSystem {
   /** Tin báo: chỗ thấy lần cuối, hướng chạy, và bao lâu nữa thì người khác nghe được qua bộ đàm. */
   private intel = { x: 0, z: 0, vx: 0, vz: 0, age: 999, radio: 0 };
   private burned: HideSpot | null = null;
+  /** Người đang níu áo. */
+  public holder: Guard | null = null;
+  private seen = { range: 20, light01: 1 };
 
   public onEvent?: (msg: string, kind?: EventKind) => void;
   public onBark?: (msg: string, dist: number) => void;
@@ -123,16 +129,19 @@ export class PatrolGuardSystem {
       const start = route[s]; root.position.set(start.x, this.world.sampleSurfaceWithRocks(start.x, start.z), start.z);
       const torch = new THREE.Mesh(TORCH, TORCH_MAT); torch.position.set(-0.24, 1.1, 0.42); root.add(torch);
       this.group.add(root);
-      this.guards.push({ id, root, human, torch: { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, angle: HALF * 0.85, range: 28, power: 110 }, mood: 'patrol', route, wp: (s + 1) % route.length, wait: 0, lookYaw: 0, aware: 0, sees: false, burst: 4.5, speed: 0, goal: null, path: [], pi: 0, pathFor: { x: 0, z: 0 }, pathT: 0, fails: 0, todo: [], poke: 0, pokeAt: null, pokeNoise: 0, stun: 0, stuckT: 0, sx: start.x, sz: start.z, animT: 0, shadow: true, hearT: 0, doubt: { ...start }, wake: 0 });
+      this.guards.push({ id, root, human, torch: { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, angle: HALF * 0.85, range: 28, power: 110 }, mood: 'patrol', route, wp: (s + 1) % route.length, wait: 0, lookYaw: 0, aware: 0, sees: false, burst: 4.5, speed: 0, goal: null, path: [], pi: 0, pathFor: { x: 0, z: 0 }, pathT: 0, fails: 0, todo: [], poke: 0, pokeAt: null, pokeNoise: 0, stun: 0, stuckT: 0, sx: start.x, sz: start.z, animT: 0, shadow: true, hearT: 0, doubt: { ...start }, wake: 0, fall: -1 });
     });
   }
   /** Vẽ thử một người gác lúc màn chờ còn hiện, để lần đầu họ bước vào khung hình không khựng. */
   public warm(draw: () => void) {
     const g = this.guards[0]; if (!g) { draw(); return; }
     const v = g.root.visible, l: THREE.Object3D[] = []; g.root.visible = true; g.root.traverse(o => { if (o.frustumCulled) { l.push(o); o.frustumCulled = false; } });
-    draw(); g.root.visible = v; for (const o of l) o.frustumCulled = true;
+    const fan = this.fans[0].m, fv = fan.visible; fan.visible = true; // hình quạt tầm nhìn cũng phải vẽ thử: lần đầu tốn cỡ 250 ms
+    draw(); fan.visible = fv; g.root.visible = v; for (const o of l) o.frustumCulled = true;
   }
-  private calm() { this.alertMeter01 = 0; this.globalState = 'Patrol'; this.chaseT = 0; this.searchT = 0; this.intel.age = 999; this.inspect = null; this.burned = null; for (const g of this.guards) { g.mood = 'patrol'; g.aware = 0; g.todo = []; g.poke = 0; g.pokeAt = null; g.goal = null; g.path = []; g.stun = 0; } }
+  private calm() { this.alertMeter01 = 0; this.globalState = 'Patrol'; this.chaseT = 0; this.searchT = 0; this.intel.age = 999; this.inspect = null; this.burned = null; for (const g of this.guards) { g.mood = 'patrol'; g.aware = 0; g.todo = []; g.poke = 0; g.pokeAt = null; g.goal = null; g.path = []; g.stun = 0; if (g.fall >= 0 || g === this.holder) this.standUp(g); } this.holder = null; }
+  private torchOf(g: Guard) { return g.root.children.find(o => (o as THREE.Mesh).geometry === TORCH)!; }
+  private standUp(g: Guard) { g.fall = -1; g.human.root.rotation.x = 0; g.human.root.position.set(0, 0, 0); this.torchOf(g).visible = true; }
   /** Sau khi bị bắt hoặc thoát hẳn: ai về chỗ nấy, cho người chơi vài giây thở. */
   public stand(sec = 12) { this.calm(); this.wary = 0; this.grace = sec; this.cooldown = 4; this.sack = null; }
   private bark(l: string[], g?: Guard) { if (this.barkT > 0) return; this.barkT = 2.2; this.onBark?.(pick(l), g ? Math.hypot(g.root.position.x - this.px, g.root.position.z - this.pz) : 0); }
@@ -164,7 +173,7 @@ export class PatrolGuardSystem {
   /** Chui vào chỗ nấp ngay trước mắt họ thì chỗ đó coi như lộ. */
   public enteredHide(h: HideSpot, seen: boolean) { if (seen) this.burned = h; else if (this.burned === h && this.globalState !== 'Chase') this.burned = null; }
   /** Vừa giằng ra: người đứng sát bị đẩy ngã một lúc. */
-  public shove(p: THREE.Vector3, sec: number) { for (const g of this.guards) if (Math.hypot(g.root.position.x - p.x, g.root.position.z - p.z) < 4) g.stun = Math.max(g.stun, sec); this.cooldown = sec; this.report(p.x, p.z, true); }
+  public shove(p: THREE.Vector3, sec: number) { for (const g of this.guards) if (Math.hypot(g.root.position.x - p.x, g.root.position.z - p.z) < 4) g.stun = Math.max(g.stun, sec); if (this.holder) { this.holder.stun = Math.max(this.holder.stun, sec); this.holder.fall = 0; this.holder = null; } this.cooldown = sec; this.report(p.x, p.z, true); }
   public dropSack(p: THREE.Vector3) { this.sack = p.clone(); }
 
   public canSee(g: Guard, p: PlayerSense, range: number, cosHalf: number): boolean {
@@ -243,7 +252,52 @@ export class PatrolGuardSystem {
     });
   }
 
-  private grab(by: 'guard' | 'boat') { if (this.cooldown > 0) return; this.cooldown = 6; this.onPlayerCaught?.(by); }
+  private grab(by: 'guard' | 'boat', g?: Guard) {
+    if (this.cooldown > 0) return; this.cooldown = 6;
+    const at = { x: this.px, z: this.pz }; this.holder = by === 'guard' ? g ?? this.guards.slice().sort((a, b) => hyp(a.root.position, at) - hyp(b.root.position, at))[0] ?? null : null;
+    this.onPlayerCaught?.(by);
+  }
+
+  /** Lúc giằng co: người níu áo bám sau lưng, mấy người khác lại gần vây quanh, không ai đứng hình. */
+  public tickScuffle(dt: number, p: PlayerSense, body: Humanoid | null, grip: Grip | null) {
+    this.clock += dt; this.pathBudget = 1; this.nearestGuardDistM = 999; this.px = p.pos.x; this.pz = p.pos.z;
+    for (const g of this.guards) {
+      const gp = g.root.position, d = Math.hypot(p.pos.x - gp.x, p.pos.z - gp.z);
+      this.nearestGuardDistM = Math.min(this.nearestGuardDistM, d);
+      if (g === this.holder && grip) { this.hold(g, dt, p, body, grip); continue; }
+      if (g.stun > 0) { g.stun -= dt; g.speed = 0; g.goal = null; }
+      else if (g.mood === 'chase') {
+        g.speed = d > 2.8 && d < 60 ? 2.6 : 0; g.goal = g.speed ? { x: p.pos.x, z: p.pos.z } : null;
+        if (!g.speed) g.root.rotation.y += wrap(Math.atan2(p.pos.x - gp.x, p.pos.z - gp.z) - g.root.rotation.y) * Math.min(1, 6 * dt);
+      }
+      this.walk(g, dt, p); this.pose(g, dt, d);
+    }
+    this.updateLights(dt, p, this.seen.range, this.seen.light01);
+  }
+  /** Hai tay níu vai áo, người ngả ra sau ghì lại; mỗi cú giật thì bị kéo chúi tới. */
+  private hold(g: Guard, dt: number, p: PlayerSense, body: Humanoid | null, grip: Grip) {
+    const gp = g.root.position, h = g.human, r = h.root, held = grip.phase === 'held', e = grip.yank * grip.yank, k = 1 - Math.exp(-13 * dt), fx = Math.sin(grip.yaw), fz = Math.cos(grip.yaw), gap = held ? 0.42 : 0.35;
+    const nx = p.pos.x - fx * gap, nz = p.pos.z - fz * gap; gp.x += (nx - gp.x) * k; gp.z += (nz - gp.z) * k; gp.y += (Math.max(-1, this.world.sampleSurfaceWithRocks(gp.x, gp.z)) - gp.y) * k;
+    g.root.rotation.y += wrap(grip.yaw - g.root.rotation.y) * k; g.speed = 0; g.goal = null; g.lookYaw *= 1 - k; g.root.visible = true; this.torchOf(g).visible = false;
+    r.rotation.x += ((held ? 0.1 : -0.1 + e * 0.22) - r.rotation.x) * k; r.position.z += ((held ? 0 : -0.08 + e * 0.2) - r.position.z) * k;
+    h.play(held ? 'idle' : 'walk', held ? 1 : 0.55 + e * 1.4, 0.15); h.update(dt); g.root.updateMatrixWorld(true);
+    const side = new THREE.Vector3(fz, 0, -fx), fwd = new THREE.Vector3(fx, 0, fz);
+    h.bendTorso(side, held ? 0.45 : 0.2 + e * 0.2); h.bendTorso(UP, Math.sin(grip.t * 11 - 0.5) * (held ? 0.03 : 0.1 + e * 0.15));
+    if (!body) return;
+    const down = UP.clone().multiplyScalar(-1);
+    for (const [s, k2] of [['L', 1], ['R', -1]] as const) {
+      const at = body.bone(s + '_UpperArm').getWorldPosition(new THREE.Vector3()).addScaledVector(side, -k2 * 0.05).addScaledVector(fwd, -0.13); at.y += 0.05;
+      h.reach(s, at, s === 'R' ? fwd.clone().cross(down) : down.clone().cross(fwd), fwd, down.clone().multiplyScalar(0.8).addScaledVector(side, k2), 0.75);
+    }
+  }
+  /** Ngã ngửa ra sau, nằm một lúc rồi lồm cồm bò dậy. */
+  private tumble(g: Guard, dt: number) {
+    const T = (g.fall += dt), h = g.human, r = h.root, ss = THREE.MathUtils.smoothstep, down = ss(T, 0, 0.5) * (1 - ss(T, 2, 2.9)), yaw = g.root.rotation.y;
+    if (T < 0.45) this.step(g, -Math.sin(yaw), -Math.cos(yaw), 2.4 * (1 - T / 0.45), dt);
+    r.rotation.x = -1.32 * down; r.position.y = 0.1 * down; r.position.z = 0.45 * down;
+    h.play(T < 2.2 ? 'crouch_idle' : 'kneel', T < 2.2 ? 2 : 1, T < 2.2 ? 0.15 : 0.4); this.torchOf(g).visible = T > 2.9;
+    if (T > 3.2 || g.stun <= 0) this.standUp(g);
+  }
 
   private think(g: Guard, order: number, dt: number, p: PlayerSense, d: number) {
     const gp = g.root.position, I = this.intel;
@@ -259,8 +313,8 @@ export class PatrolGuardSystem {
         const blind = !this.seenNow && I.age > 1.2, spr = !blind && g.burst > 0 && (d < 26 || !g.sees); g.burst = spr ? g.burst - dt : Math.min(4.5, g.burst + dt * 0.45); if (g.burst <= 0) g.burst = -2.5;
         g.speed = (g.wake > 0 ? 1.5 : spr ? 6.3 : blind ? 4.1 : 5.1) * this.tune.speed; g.wake -= dt;
         const reach = Math.abs(p.pos.y - gp.y) < 1.7 && !p.hidden && !p.boating && !(p.swimming && p.pos.y < -1.2 && this.world.sampleTerrainHeight(p.pos.x, p.pos.z) < -1.6);
-        if (d < 1.35 && reach && (g.sees || !p.reeds)) this.grab('guard');
-        else if (p.hidden && p.hidden === this.burned && Math.hypot(p.hidden.x - gp.x, p.hidden.z - gp.z) < p.hidden.r + 1.4) this.grab('guard');
+        if (d < 1.35 && reach && (g.sees || !p.reeds)) this.grab('guard', g);
+        else if (p.hidden && p.hidden === this.burned && Math.hypot(p.hidden.x - gp.x, p.hidden.z - gp.z) < p.hidden.r + 1.4) this.grab('guard', g);
         return;
       }
     }
@@ -273,7 +327,7 @@ export class PatrolGuardSystem {
         if (mine) {
           if (!this.hushOk) g.pokeNoise += dt;
           this.inspect = { left01: Math.max(0, g.poke / 2.4), noise01: Math.min(1, g.pokeNoise / (0.7 * this.fx.hush)) };
-          if (h === this.burned || g.pokeNoise > 0.7 * this.fx.hush) { this.burned = h; g.pokeAt = null; this.bark(['Đây rồi! Ra đây!'], g); this.report(p.pos.x, p.pos.z, true); g.mood = 'chase'; this.grab('guard'); return; }
+          if (h === this.burned || g.pokeNoise > 0.7 * this.fx.hush) { this.burned = h; g.pokeAt = null; this.bark(['Đây rồi! Ra đây!'], g); this.report(p.pos.x, p.pos.z, true); g.mood = 'chase'; this.grab('guard', g); return; }
         }
         if (g.poke <= 0) { g.pokeAt = null; g.todo.shift(); }
         return;
@@ -334,12 +388,14 @@ export class PatrolGuardSystem {
     const h = g.human, v = g.speed, far = d > 120;
     g.root.visible = !far; if (far) return;
     const sh = d < 38; if (sh !== g.shadow) { g.shadow = sh; h.root.traverse(o => { if ((o as THREE.Mesh).isMesh) { o.castShadow = sh; o.layers.set(sh ? 0 : NO_REFLECT_LAYER); } }); }
-    if (g.stun > 0 || g.pokeAt) h.play('kneel', 1, 0.3); else if (v > 4) h.play('sprint', v / 6.2); else if (v > 1.7) h.play('jog', v / 3.4); else if (v > 0.1) h.play('walk', v / 1.45); else h.play('idle', 1);
+    if (g.fall >= 0) this.tumble(g, dt);
+    else if (g.stun > 0 || g.pokeAt) h.play('kneel', 1, 0.3); else if (v > 4) h.play('sprint', v / 6.2); else if (v > 1.7) h.play('jog', v / 3.4); else if (v > 0.1) h.play('walk', v / 1.45); else h.play('idle', 1);
     g.animT += dt; const every = d < 30 ? 0 : d < 70 ? 1 / 22 : 1 / 11;
     if (g.animT >= every) { h.update(g.animT); g.animT = 0; }
   }
 
   private updateLights(dt: number, p: PlayerSense, range: number, light01: number) {
+    this.seen.range = range; this.seen.light01 = light01;
     const em: Emitter[] = [];
     for (const g of this.guards) {
       const q = g.root.position, yaw = g.root.rotation.y + g.lookYaw, fx = Math.sin(yaw), fz = Math.cos(yaw), e = g.torch;
@@ -347,7 +403,7 @@ export class PatrolGuardSystem {
     }
     if (this.drone.flying) em.push(this.drone.light); if (this.boat.active) em.push(this.boat.light);
     this.lights.update(em, p.pos, this.night01, dt);
-    const near = this.guards.filter(g => Math.hypot(g.root.position.x - p.pos.x, g.root.position.z - p.pos.z) < 48).sort((a, b) => hyp(a.root.position, p.pos) - hyp(b.root.position, p.pos)).slice(0, FANS);
+    const near = this.guards.filter(g => g !== this.holder && Math.hypot(g.root.position.x - p.pos.x, g.root.position.z - p.pos.z) < 48).sort((a, b) => hyp(a.root.position, p.pos) - hyp(b.root.position, p.pos)).slice(0, FANS);
     for (const f of this.fans) if (f.g && !near.includes(f.g)) { f.g = null; f.m.visible = false; }
     for (const g of near) if (!this.fans.some(f => f.g === g)) { const f = this.fans.find(q => !q.g); if (f) { f.g = g; f.t = 0; f.m.visible = true; } }
     for (const f of this.fans) if (f.g) {

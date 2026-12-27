@@ -27,6 +27,9 @@ const LINE_PTS = 24;
 const UP = new THREE.Vector3(0, 1, 0);
 const damp = (cur: number, tgt: number, rate: number, dt: number) => cur + (tgt - cur) * (1 - Math.exp(-rate * dt));
 
+/** Giây lao tới lúc vừa vùng ra, và góc máy quay nhìn ngang cảnh giằng co. */
+const GRIP_FREE = 0.6, GRIP_CAM = 1.35, NO_KEYS = new Set<string>();
+export interface Grip { phase: 'mash' | 'held' | 'free'; t: number; yank: number; yaw: number; side: number }
 export class NarakaAnglerController {
   public root = new THREE.Group();
   public rodButtAnchor = new THREE.Group();
@@ -82,6 +85,12 @@ export class NarakaAnglerController {
   public boostT = 0;
   /** Bị níu áo: không cử động được. */
   public frozen = false;
+  /** Cảnh giằng co: hướng muốn chạy, bên đặt máy quay, và lực giật còn dư sau mỗi cú đập E. */
+  public grip: Grip | null = null;
+  /** Thu dây xong thì cất luôn cần. */
+  private stowAfter = false;
+  /** Cắt dây bỏ con cá đang mắc. */
+  public onCutLine?: () => void;
   public velocity = { x: 0, z: 0 };
   /** Đứng yên và giữ Space trong lúc nấp. */
   public hush = false;
@@ -163,11 +172,12 @@ export class NarakaAnglerController {
     this.isCrouching = false;
     this.rollTimer = 0;
     this.leaveAll();
+    this.stowAfter = false;
     this.stamina = 100;
     this.pivot.copy(this.root.position).add(new THREE.Vector3(0, 1.55, 0));
   }
 
-  private leaveAll() { this.swimming = this.diving = this.exhausted = this.frozen = this.hush = false; this.hidden = null; this.skiff = null; this.breath01 = 1; this.boostT = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.setBody(true); }
+  private leaveAll() { this.grip = null; this.swimming = this.diving = this.exhausted = this.frozen = this.hush = false; this.hidden = null; this.skiff = null; this.breath01 = 1; this.boostT = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.setBody(true); }
   private setBody(on: boolean) { if (this.human) this.human.root.visible = on; }
   private putAway() { if (this.physics.phase !== 'Idle') this.physics.resetToIdle(); if (!this.rodStashed) { this.rodStashed = true; this.stashedBySwim = true; } }
 
@@ -185,6 +195,58 @@ export class NarakaAnglerController {
     for (let d = 1.2; d < 4; d += 0.4) for (let a = 0; a < 12; a++) { const x = b.x + Math.sin(a * 0.524) * d, z = b.z + Math.cos(a * 0.524) * d, y = this.world.sampleSurfaceWithRocks(x, z); if (y > -0.7 && y < 1.6 && !this.world.blocked(x, z, y)) { this.root.position.set(x, y, z); return; } }
     this.root.position.set(b.x + Math.cos(b.ry) * 1.3, -1, b.z - Math.sin(b.ry) * 1.3); this.onSplashIn?.(0.8);
   }
+
+  /** Người gác vừa níu được áo từ phía `from`. */
+  public startGrip(from: THREE.Vector3, held: boolean) {
+    const p = this.root.position;
+    if (this.swimming) { this.swimming = this.diving = false; p.x = from.x + (p.x - from.x) * 0.4; p.z = from.z + (p.z - from.z) * 0.4; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } }
+    const d = Math.hypot(p.x - from.x, p.z - from.z), yaw = d > 0.05 ? Math.atan2(p.x - from.x, p.z - from.z) : this.root.rotation.y;
+    // Đặt máy bên nào thoáng hơn để thấy rõ cả hai người.
+    const eye = p.clone().setY(p.y + 1.2), room = (s: number) => this.world.cameraClearance(eye, new THREE.Vector3(-Math.sin(yaw + s * GRIP_CAM), 0.12, -Math.cos(yaw + s * GRIP_CAM)).normalize(), 3);
+    this.grip = { phase: held ? 'held' : 'mash', t: 0, yank: 0, yaw, side: room(1) >= room(-1) ? 1 : -1 };
+    this.isCrouching = false; this.isClimbing = false; this.rollTimer = 0; this.aim = null; this.frozen = true;
+  }
+  /** Một cú giật mạnh khi đập E. */
+  public yank() { if (this.grip) { this.grip.yank = 1; this.shake(0.22); } }
+  /** Vùng ra được: lao tới nửa giây rồi trả quyền điều khiển. */
+  public endGrip() { if (this.grip) Object.assign(this.grip, { phase: 'free', t: 0, yank: 1 }); else this.frozen = false; }
+
+  private tickGrip(dt: number, look: { x: number; y: number }, mouse: MouseState) {
+    const g = this.grip!, p = this.root.position, free = g.phase === 'free', x0 = p.x, z0 = p.z;
+    g.t += dt; g.yank = Math.max(0, g.yank - dt * 4.5);
+    this.root.rotation.y = this.lerpAngle(this.root.rotation.y, g.yaw, 1 - Math.exp(-12 * dt));
+    this.move(dt, new THREE.Vector3(Math.sin(g.yaw), 0, Math.cos(g.yaw)).multiplyScalar(free ? 2 + 7 * Math.min(1, g.t / GRIP_FREE) : 0), NO_KEYS);
+    this.velocity = { x: (p.x - x0) / dt, z: (p.z - z0) / dt };
+    this.poseGrip(dt); this.updateRod(dt, mouse); this.tickCamera(dt, look, false);
+    if (free && g.t >= GRIP_FREE) { this.grip = null; this.frozen = false; }
+  }
+  /** Chân cào đất, người chúi về trước, vai giật qua giật lại, tay trái với ra sau gỡ tay người gác. */
+  private poseGrip(dt: number) {
+    const h = this.human, g = this.grip!; if (!h) return;
+    const held = g.phase === 'held', free = g.phase === 'free', r = h.root, e = g.yank * g.yank, wob = Math.sin(g.t * 11);
+    r.rotation.x = damp(r.rotation.x, held ? 0.1 : free ? 0.16 : 0.06 + e * 0.1, 14, dt);
+    r.position.y = damp(r.position.y, 0, 10, dt); r.position.z = damp(r.position.z, held ? 0 : free ? 0 : e * 0.14, 16, dt);
+    if (held) h.play('kneel', 1, 0.35); else h.play('sprint', free ? 1.15 : 0.6 + e * 0.9, 0.12);
+    h.update(dt); this.root.updateMatrixWorld(true);
+    const side = new THREE.Vector3(1, 0, 0).applyQuaternion(this.root.quaternion);
+    h.bendTorso(side, held ? 0.35 + Math.sin(g.t * 4) * 0.03 : free ? 0.15 : 0.12 + e * 0.2);
+    h.bendTorso(UP, held ? wob * 0.05 : free ? Math.sin(Math.min(1, g.t / 0.3) * Math.PI) * -0.8 : wob * (0.2 + e * 0.45));
+    if (!held && !free) {
+      h.turnHead(UP, g.side * -0.5);
+      const at = h.bone('L_UpperArm').getWorldPosition(new THREE.Vector3()).addScaledVector(side, -0.1 + wob * 0.03).add(new THREE.Vector3(0, 0.06, 0));
+      const back = new THREE.Vector3(0, 0, -1).applyQuaternion(this.root.quaternion).addScaledVector(side, -0.8).normalize();
+      h.reach('L', at, UP.clone().multiplyScalar(-1).cross(back), back, new THREE.Vector3(0, 0.2, 0).addScaledVector(side, 1), 0.7);
+    }
+  }
+
+  /** Bỏ câu để chạy: mồi về thật nhanh, đang mắc cá thì cắt dây. */
+  private dropFishing(stow: boolean) {
+    const p = this.physics;
+    if (p.phase === 'FishHooked') { if (stow) { this.onCutLine?.(); p.resetToIdle(); this.rodStashed = true; } return; }
+    if (p.phase === 'Winding') { if (stow) this.stowAfter = true; return; }
+    if (p.quickWind()) this.stowAfter = stow; else if (stow) { p.resetToIdle(); this.rodStashed = true; }
+  }
+  private tickWinding() { if (this.stowAfter && this.physics.phase === 'Idle') { this.stowAfter = false; this.rodStashed = true; } }
 
   /** Mất tiêu điểm cửa sổ hoặc mở menu: nhả mọi thứ đang giữ. */
   public releaseInput() {
@@ -295,6 +357,7 @@ export class NarakaAnglerController {
       this.tickShowcase(dt);
       return;
     }
+    if (this.frozen && this.grip) { this.tickGrip(dt, look, mouse); return; }
     if (this.frozen) { this.velocity = { x: 0, z: 0 }; this.animate(dt, 0); this.updateRod(dt, mouse); this.tickCamera(dt, look, false); return; }
     if (this.hidden) { this.tickHidden(dt, keys, look); this.updateRod(dt, mouse); return; }
     if (this.skiff) { this.tickSkiff(dt, keys, pressed, look, mouse, sunElevDeg); return; }
@@ -311,9 +374,11 @@ export class NarakaAnglerController {
 
     if (pressed.has('KeyX') && !this.swimming) {
       this.stashedBySwim = false;
-      this.rodStashed = !this.rodStashed;
-      if (this.rodStashed && this.physics.phase !== 'Idle') this.physics.resetToIdle();
+      if (this.rodStashed) this.rodStashed = false; else this.dropFishing(true);
     }
+    // Bỏ chạy lúc dây còn ngoài nước thì tự thu nhanh, cần vẫn cầm trên tay.
+    if (sprintHeld && (moveF || moveR) && !fighting && !this.swimming) this.dropFishing(false);
+    this.tickWinding();
 
     if (!this.rodStashed) {
       if (this.physics.phase === 'ChargingCast' && (crouchPressed || mouse.rmbDown)) {
@@ -391,7 +456,9 @@ export class NarakaAnglerController {
 
   private tickSkiff(dt: number, keys: Set<string>, pressed: Set<string>, look: { x: number; y: number }, mouse: MouseState, sunElevDeg: number) {
     const b = this.skiff!, idle = this.physics.phase === 'Idle';
-    if (pressed.has('KeyX')) { this.stashedBySwim = false; this.rodStashed = !this.rodStashed; if (this.rodStashed && !idle) this.physics.resetToIdle(); }
+    if (pressed.has('KeyX')) { this.stashedBySwim = false; if (this.rodStashed) this.rodStashed = false; else this.dropFishing(true); }
+    if (!idle && (keys.has('ShiftLeft') || keys.has('ShiftRight')) && (keys.has('KeyW') || keys.has('KeyS'))) this.dropFishing(false);
+    this.tickWinding();
     if (!this.rodStashed) { if (this.physics.phase === 'ChargingCast' && mouse.rmbDown) this.physics.cancelChargeCast(); else this.handleFishing(mouse, pressed); }
     const f = idle ? (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 0.5 : 0) : 0, turn = idle ? (keys.has('KeyA') ? 1 : 0) - (keys.has('KeyD') ? 1 : 0) : 0;
     this.physics.fightLean = this.physics.phase === 'FishHooked' ? (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) : 0;
@@ -442,7 +509,7 @@ export class NarakaAnglerController {
       if (mouse.lmbUp || !mouse.lmbHeld) p.releaseCast(p.lastElastica.tipWorldPos, new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)), this.castElevDeg());
       return;
     }
-    if (p.phase === 'LureInFlight') return;
+    if (p.phase === 'LureInFlight' || p.phase === 'Winding') return;
     if (!this.holdToReel && mouse.lmbDown) this.reelToggle = !this.reelToggle;
     const reel = this.holdToReel ? mouse.lmbHeld : this.reelToggle;
     if (p.phase === 'LureInWater') {
@@ -559,12 +626,12 @@ export class NarakaAnglerController {
     this.torsoBend = damp(this.torsoBend, bend, 9, dt);
     this.torsoTwist = damp(this.torsoTwist, twist, 9, dt);
 
-    const reeling = !this.rodStashed && (phase === 'LureInWater' || phase === 'BiteWindow' || phase === 'FishHooked') && (this.holdToReel ? mouse.lmbHeld : this.reelToggle);
-    if (reeling) this.reelSpin += dt * (phase === 'FishHooked' ? 9 : 12);
+    const winding = phase === 'Winding', reeling = !this.rodStashed && (winding || (phase === 'LureInWater' || phase === 'BiteWindow' || phase === 'FishHooked') && (this.holdToReel ? mouse.lmbHeld : this.reelToggle));
+    if (reeling) this.reelSpin += dt * (winding ? 30 : phase === 'FishHooked' ? 9 : 12);
     this.reelCrank.rotation.x = this.reelSpin;
 
     // Khi lộn hoặc leo thì cầm cần sát người bằng một tay.
-    const busy = this.rollTimer > 0 || this.isClimbing;
+    const busy = this.rollTimer > 0 || this.isClimbing || (this.frozen && this.grip !== null);
     this.armWeight = damp(this.armWeight, this.rodStashed || busy ? 0 : 1, 14, dt);
     this.root.updateMatrixWorld(true);
     const h = this.human;
@@ -707,7 +774,13 @@ export class NarakaAnglerController {
       this.yaw = this.lerpAngle(this.yaw, this.aim.yaw, 1 - Math.exp(-7 * dt));
       this.pitch = damp(this.pitch, this.aim.pitch, 7, dt);
     }
-    if (alt) {
+    if (this.grip) {
+      // Máy vòng sang ngang để thấy hai người giằng nhau; buông ra thì freeYaw tự trả về sau lưng.
+      this.yaw = this.lerpAngle(this.yaw, this.grip.yaw, 1 - Math.exp(-9 * dt));
+      this.pitch = damp(this.pitch, 0.12, 6, dt);
+      this.freeYaw = damp(this.freeYaw, this.grip.phase === 'free' && this.grip.t > GRIP_FREE * 0.6 ? 0 : this.grip.side * GRIP_CAM, 7, dt);
+      this.freePitch = damp(this.freePitch, 0, 10, dt);
+    } else if (alt) {
       this.freeYaw -= look.x * sens;
       this.freePitch = THREE.MathUtils.clamp(this.freePitch + look.y * sens, -0.7, 0.7);
     } else {
@@ -759,7 +832,8 @@ export class NarakaAnglerController {
       const k = Math.min(1, this.physics.lastElastica.tipDeflectionDeg / 95);
       boom = 4.1 + k * 0.6; shoulder = 1.05 + k * 0.1; height = 1.8; fov += this.physics.fight?.stage === 'Run' ? 4 : k * 2;
     }
-    if (this.hidden) { boom = 4.4; shoulder = 0.3; height = 1.9; } else if (this.swimming) { boom = 4; height = 2.1; } else if (this.skiff) { boom = Math.max(boom, 4.6); height += 0.3; }
+    if (this.grip) { boom = this.grip.phase === 'free' ? 4 : 2.9; shoulder = 0; height = this.grip.phase === 'held' ? 1.05 : 1.2; fov -= 10; }
+    else if (this.hidden) { boom = 4.4; shoulder = 0.3; height = 1.9; } else if (this.swimming) { boom = 4; height = 2.1; } else if (this.skiff) { boom = Math.max(boom, 4.6); height += 0.3; }
     this.boom = damp(this.boom, boom, 6.5, dt);
     this.fov = damp(this.fov, fov, 6.5, dt);
 
@@ -767,6 +841,7 @@ export class NarakaAnglerController {
     const right = new THREE.Vector3(-Math.cos(fy), 0, Math.sin(fy));
     const dir = new THREE.Vector3(Math.sin(fy) * Math.cos(fp), -Math.sin(fp), Math.cos(fy) * Math.cos(fp));
     const want = this.root.position.clone().add(new THREE.Vector3(0, height, 0)).addScaledVector(right, shoulder);
+    if (this.grip) want.add(new THREE.Vector3(Math.sin(this.grip.yaw), 0, Math.cos(this.grip.yaw)).multiplyScalar(this.grip.phase === 'free' ? -1.1 : -0.25)); // lùi về phía người gác
     this.pivot.x = damp(this.pivot.x, want.x, 18, dt);
     this.pivot.y = damp(this.pivot.y, want.y, 12, dt);
     this.pivot.z = damp(this.pivot.z, want.z, 18, dt);

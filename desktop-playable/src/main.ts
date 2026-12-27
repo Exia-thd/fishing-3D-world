@@ -58,7 +58,7 @@ async function bootstrap() {
   const trip = new Trip({
     world, angler, guards, prog, physics, eco, fish: fishSys, scene, mapId: () => current.mapId,
     toast: (m, k, sec) => hud.toast(m, k, sec), panel: p => showPanel(p),
-    sound: k => ({ coin: () => audio.playCoin(), grab: () => audio.playGrab(), free: () => audio.playFree(), throw: () => audio.playThrow(), land: () => audio.playSplash(0.5), pick: () => audio.playPick() })[k](),
+    sound: k => ({ coin: () => audio.playCoin(), grab: () => audio.playGrab(), free: () => audio.playFree(), throw: () => audio.playThrow(), land: () => audio.playSplash(0.5), pick: () => audio.playPick(), tug: () => audio.playTug(), fall: () => audio.playFall() })[k](),
     loadoutChanged: () => applyLoadouts(physics, prog.state), openMap: () => openMenu('maps'), reload: () => void travel(current)
   });
   fishSys.richAt = (x, z) => { let b = 0, d0 = 1e9; for (const q of world.layout.zones) { const d = Math.hypot(q.x - x, q.z - z); if (d < d0) { d0 = d; b = q.rich; } } return b; };
@@ -106,6 +106,7 @@ async function bootstrap() {
   physics.onLineSnapped = () => { snapped?.(); audio.playSnap(); angler.shake(1); };
   fishSys.onSplash = (p, s) => { world.spawnSplash(p, s); if (p.distanceTo(angler.root.position) < 45) audio.playSplash(s * 0.8); };
   fishSys.onRise = (p, s) => { world.spawnRipple(p, s); if (physics.nibbleTimer > 0) audio.playNibble(); };
+  angler.onCutLine = () => { audio.playSnap(); hud.toast('Cắt dây, bỏ con cá lại.', 'warn'); };
   angler.onStrikeAttempt = () => fishSys.spookOnEarlyStrike();
   angler.onLandPressed = () => fishSys.tryLand();
   physics.onTwitch = () => { const top = physics.active.lure.column === 'Topwater'; world.spawnRipple(physics.lurePos, top ? 0.4 : 0.15); audio.playTwitch(top); };
@@ -349,7 +350,8 @@ async function bootstrap() {
       if (!trip.canFish) { mouse.lmbDown = false; pressed.delete('KeyX'); }
       angler.tick(dt, keys, pressed, look, mouse, fishSys.hasHero ? fishSys.heroWeightKg : 0, eco.sunElevationDeg);
       audio.updateSteps(dt, Math.hypot(angler.root.position.x - prev.x, angler.root.position.z - prev.z) / dt, angler.isCrouching);
-      if (!shown && !angler.frozen) guards.tick(dt, trip.senseOf(), eco.lightIntensity01, world.atmosphere.night01, heatNow(), eco.windWorld.length());
+      if (angler.frozen) guards.tickScuffle(dt, trip.senseOf(), angler.humanoid, angler.grip);
+      else if (!shown) guards.tick(dt, trip.senseOf(), eco.lightIntensity01, world.atmosphere.night01, heatNow(), eco.windWorld.length());
       const pan = (p: THREE.Vector3) => { const dx = p.x - camera.position.x, dz = p.z - camera.position.z, d = Math.hypot(dx, dz) || 1; return (-Math.cos(angler.yaw) * dx + Math.sin(angler.yaw) * dz) / d; }, me = angler.root.position, dr = guards.drone, bo = guards.boat;
       audio.updatePursuit(dt, dr.flying ? { d: dr.pos.distanceTo(me), pan: pan(dr.pos) } : null, bo.active ? { d: bo.pos.distanceTo(me), pan: pan(bo.pos), v: bo.speed } : null, guards.hunting || !!guards.inspect, guards.nearestGuardDistM);
       if ((clockT -= dt) <= 0) { clockT = 1; watchClock(); }
@@ -379,6 +381,7 @@ async function bootstrap() {
     world.follower.update(dt, elapsed, follow || fighting ? fishSys.heroPos : null, fishSys.heroHeading, fishSys.heroLengthM, Math.hypot(fishSys.heroVel.x, fishSys.heroVel.z), 1 - world.atmosphere.night01);
 
     audio.updateDcWhine(physics.dcWhinePitch);
+    if (physics.phase === 'Winding') audio.updateDrag(dt, 3.4);
     audio.updateAmbience(dt, world.water.amp, eco.windWorld.length(), world.atmosphere.night01, world.look.treeCount > 30 ? 1 : 0.25, guards.nearestGuardDistM < 20, eco.timeOfDay, eco.surfaceTempC > 18);
     const bite = physics.phase === 'BiteWindow';
     if (bite && !wasBite) audio.playBite();
@@ -426,6 +429,7 @@ async function bootstrap() {
     }
   }
 
+  const NO_KEYS = new Set<string>();
   function frame(now: number) {
     requestAnimationFrame(frame);
     const raw = (now - last) / 1000, dt = Math.min(0.05, raw);
@@ -435,6 +439,8 @@ async function bootstrap() {
     if (loading) return;
     const paused = menus.open || hud.panelOpen || document.hidden;
     hud.visible(!title && (!paused || hud.panelOpen));
+    // Bị ghì chặt mà bảng chọn đang mở: thời gian dừng, nhưng hai người vẫn thở và vẫn níu nhau chứ không đứng hình.
+    if (paused && angler.grip && !menus.open && !document.hidden) { audio.silence(); look.x = look.y = 0; angler.tick(dt, NO_KEYS, NO_KEYS, look, mouse, 0, eco.sunElevationDeg); guards.tickScuffle(dt, trip.senseOf(), angler.humanoid, angler.grip); draw(); return; }
     if (paused) { audio.silence(); return; } // Dừng hẳn: cá, bảo vệ, thời gian đều đứng yên, GPU nghỉ
     step(dt * timeScale(dt));
     draw();
