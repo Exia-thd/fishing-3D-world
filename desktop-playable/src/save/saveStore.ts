@@ -1,3 +1,4 @@
+import { PERKS } from '../progress/perks';
 import type { RareMorph } from '../fish/fishMesh';
 
 /** Cầu nối do electron/preload.cjs cung cấp; khi chạy trong trình duyệt thì dùng localStorage. */
@@ -28,6 +29,8 @@ export interface SaveData {
   records: Record<string, SpeciesRecordEntry>;
   basket: BasketFish[];
   upgrades: { rod: number[]; reel: number[]; line: number[] };
+  /** Bậc từng món nâng cấp nhân vật. */
+  perks: Record<string, number>;
   ownedLures: string[];
   slotLure: string[];
   lastMapId: string;
@@ -48,7 +51,7 @@ export interface SaveData {
   stash: Record<string, BasketFish[]>;
   /** Đang bị rượt ở bản đồ nào; tắt game giữa chừng thì vùng đó nóng thêm. */
   hunted: string;
-  settings: { relaxed: boolean;  character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; hintsAlways: boolean; juice: boolean };
+  settings: { relaxed: boolean; difficulty: number; character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; hintsAlways: boolean; juice: boolean };
 }
 
 const KEY = 'abyssal_horizon_save_v2';
@@ -58,9 +61,9 @@ export function freshSave(): SaveData {
   return {
     version: 2, cashVnd: 1500000, xp: 0, level: 1, totalCaught: 0, visitedMaps: ['MAP_001'], questDay: '', quests: [],
     records: {}, basket: [], upgrades: { rod: [0, 0, 0, 0], reel: [0, 0, 0, 0], line: [0, 0, 0, 0] },
-    ownedLures: [], slotLure: ['', '', '', ''], lastMapId: 'MAP_001', coach: {}, lossStreak: 0,
+    perks: {}, ownedLures: [], slotLure: ['', '', '', ''], lastMapId: 'MAP_001', coach: {}, lossStreak: 0,
     clock: 16.5, night: { n: 0, active: false, delivered: 0, quota: 800000, begged: false }, debt: 0, misses: 0, heldSlot: -1, penalty: '', heat: {}, stash: {}, hunted: '',
-    settings: { relaxed: false, character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8, hintsAlways: false, juice: true }
+    settings: { relaxed: false, difficulty: 1, character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8, hintsAlways: false, juice: true }
   };
 }
 
@@ -87,6 +90,7 @@ export function parseSave(raw: string | null): SaveData {
     records: p.records && typeof p.records === 'object' ? p.records : {},
     basket: Array.isArray(p.basket) ? p.basket : [],
     upgrades: { rod: four(p.upgrades?.rod), reel: four(p.upgrades?.reel), line: four(p.upgrades?.line) },
+    perks: Object.fromEntries(PERKS.map(q => [q.id, Math.max(0, Math.min(q.max, Math.floor(num(obj(p.perks)[q.id], 0))))] as const).filter(([, v]) => v > 0)),
     ownedLures: Array.isArray(p.ownedLures) ? p.ownedLures : [],
     slotLure: Array.isArray(p.slotLure) && p.slotLure.length === 4 ? p.slotLure : base.slotLure,
     lastMapId: typeof p.lastMapId === 'string' ? p.lastMapId : base.lastMapId,
@@ -100,7 +104,7 @@ export function parseSave(raw: string | null): SaveData {
     heat: Object.fromEntries(Object.entries(obj(p.heat)).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, Math.max(0, Math.min(3, v as number))])),
     stash: Object.fromEntries(Object.entries(obj(p.stash)).filter(([, v]) => Array.isArray(v))) as SaveData['stash'],
     hunted: typeof p.hunted === 'string' ? p.hunted : '',
-    settings: { ...base.settings, ...(p.settings ?? {}) }
+    settings: { ...base.settings, ...(p.settings ?? {}), difficulty: Math.max(0, Math.min(3, Math.floor(num(p.settings?.difficulty, 1)))) }
   };
 }
 

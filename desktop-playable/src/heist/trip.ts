@@ -21,7 +21,7 @@ export interface TripHost {
 export interface Prompt { text: string; hold01: number }
 interface Flying { m: THREE.Mesh; v: THREE.Vector3; t: number }
 
-const EXIT_SEC = 2.2, MASH = 8, TRASH = 12;
+const EXIT_SEC = 2.2, TRASH = 12;
 const dist = (a: { x: number; z: number }, x: number, z: number) => Math.hypot(a.x - x, a.z - z);
 const ROCK = new THREE.DodecahedronGeometry(0.09), ROCK_MAT = new THREE.MeshStandardMaterial({ color: 0x8a8478, roughness: 0.95 });
 
@@ -38,7 +38,7 @@ export class Trip {
   public knowsWatched = false;
   private tipNext = false;
   private group = new THREE.Group();
-  private holdT = 0; private mashN = 0; private mashT = 0; private freed = false; private rockT = 0; private spotted = false; private longest = 0;
+  private holdT = 0; private mashN = 0; private mashT = 0; private freed = 0; private rockT = 0; private spotted = false; private longest = 0;
   private sackMesh: THREE.Object3D | null = null; private sackFish: BasketFish[] = [];
   private rocks: Flying[] = [];
   private sense: PlayerSense | null = null;
@@ -60,7 +60,7 @@ export class Trip {
   /** Gọi mỗi khi vào bản đồ hoặc bắt đầu chuyến mới ở cùng chỗ. */
   public begin(freshMap: boolean) {
     const { world: W, prog } = this.h;
-    this.freed = false; this.spotted = false; this.longest = 0; this.mash = null; this.prompt = null; this.holdT = 0; this.knowsWatched = this.tipNext; this.tipNext = false;
+    this.freed = 0; this.spotted = false; this.longest = 0; this.mash = null; this.prompt = null; this.holdT = 0; this.knowsWatched = this.tipNext || prog.fx.intel >= 1; this.tipNext = false;
     this.clearSack(); for (const r of this.rocks) this.h.scene.remove(r.m); this.rocks = [];
     this.h.angler.coldWater = W.biomeId === 'ArcticIceTundra' || W.biomeId === 'NordicFjord';
     if (freshMap) { for (const s of this.skiffs) this.discard(s.obj); this.skiffs = []; }
@@ -181,13 +181,13 @@ export class Trip {
     if (this.mash) return;
     physics.resetToIdle(); a.leaveHide(); if (by === 'guard') a.leaveSkiff();
     a.frozen = true; a.shake(0.8); this.h.sound('grab');
-    if (by === 'guard' && !this.freed) { this.freed = true; this.mashN = 0; this.mashT = 2.2; this.mash = { left01: 1, done01: 0 }; }
+    if (by === 'guard' && this.freed < this.h.prog.fx.frees) { this.freed++; this.mashN = 0; this.mashT = 2.2; this.mash = { left01: 1, done01: 0 }; }
     else this.choose(by);
   }
   private tickMash(dt: number, pressed: Set<string>) {
     if (pressed.delete('KeyE')) this.mashN++;
-    this.mashT -= dt; this.mash = { left01: Math.max(0, this.mashT / 2.2), done01: Math.min(1, this.mashN / MASH) };
-    if (this.mashN >= MASH) { this.mash = null; this.breakFree(3.8, 5); this.h.toast('Giằng ra được rồi, chạy! Lần sau họ giữ chặt hơn.', 'good'); }
+    this.mashT -= dt; this.mash = { left01: Math.max(0, this.mashT / 2.2), done01: Math.min(1, this.mashN / this.h.prog.fx.mash) };
+    if (this.mashN >= this.h.prog.fx.mash) { this.mash = null; this.breakFree(3.8, 5); this.h.toast('Giằng ra được rồi, chạy!' + (this.freed < this.h.prog.fx.frees ? '' : ' Lần sau họ giữ chặt hơn.'), 'good'); }
     else if (this.mashT <= 0) { this.mash = null; this.choose('guard'); }
   }
   private breakFree(stun: number, boost: number) {
@@ -219,12 +219,12 @@ export class Trip {
     }
     this.losses = 0; guards.mercy = 1;
     if (hunted) prog.escaped();
-    const mult = heat >= 3 ? 2 : 1, v = prog.sellBasket(mult), s = prog.state;
+    const D = prog.difficulty, mult = heat >= 3 ? 2 : 1, v = prog.sellBasket(mult * D.price * prog.fx.sell), s = prog.state;
     if (this.spotted) prog.addHeat(map, 1);
     const nh = prog.heatOf(map); this.longest = Math.max(this.longest, hunted ? guards.chaseT : 0);
     if (v) this.h.sound('coin');
     const spotted = this.spotted, long = this.longest; this.home();
-    const q = s.night, rows = [v ? `Bán ${n} con, ${kg.toFixed(1)} kg: <b>${formatVnd(v)}</b>${mult > 1 ? ' (giá gấp đôi vì vùng đang truy quét)' : ''}` : 'Về tay không', !spotted ? 'Không ai thấy mặt' : `Bị rượt, lâu nhất ${Math.round(long)} giây rồi cũng thoát`, s.settings.relaxed ? '' : `Chỉ tiêu ${q.active ? 'đêm nay' : 'đêm tới'}: ${formatVnd(q.delivered)} / ${formatVnd(q.quota)}${q.delivered >= q.quota ? ', đủ rồi' : ''}`, spotted ? `Độ nóng ở đây: ${nh}/3${nh >= 3 ? '. Truy quét: đông người gác hơn, giá cá gấp đôi' : ''}` : ''].filter(Boolean);
+    const q = s.night, rows = [v ? `Bán ${n} con, ${kg.toFixed(1)} kg: <b>${formatVnd(v)}</b>${mult > 1 ? ' (giá gấp đôi vì vùng đang truy quét)' : ''}${D.price !== 1 ? `, mức ${D.name} ${D.price > 1 ? '+' : '−'}${Math.round(Math.abs(D.price - 1) * 100)}%` : ''}${prog.fx.sell > 1 ? `, mối quen +${Math.round((prog.fx.sell - 1) * 100)}%` : ''}` : 'Về tay không', !spotted ? 'Không ai thấy mặt' : `Bị rượt, lâu nhất ${Math.round(long)} giây rồi cũng thoát`, s.settings.relaxed ? '' : `Chỉ tiêu ${q.active ? 'đêm nay' : 'đêm tới'}: ${formatVnd(q.delivered)} / ${formatVnd(q.quota)}${q.delivered >= q.quota ? ', đủ rồi' : ''}`, spotted ? `Độ nóng ở đây: ${nh}/3${nh >= 3 ? '. Truy quét: đông người gác hơn, giá cá gấp đôi' : ''}` : ''].filter(Boolean);
     this.h.panel({ title: `Thoát êm bằng ${e.name.toLowerCase()}`, tone: 'good', body: `<ul>${rows.map(r => `<li>${r}</li>`).join('')}</ul>`, buttons: [{ label: 'Quay lại câu chuyến nữa', act: () => { if (nh !== heat) this.h.reload(); } }, { label: 'Đổi chỗ khác', act: () => this.h.openMap(), dim: true }] });
   }
   private labourDone() {

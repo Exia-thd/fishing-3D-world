@@ -6,7 +6,7 @@ Bản chính là `desktop-playable` (Three.js + Electron). Bản Unity trong `As
 
 ## Chơi
 
-Mở `release-win-x64\v8.0.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+Mở `release-win-x64\v8.1.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
 
 ## Một chuyến câu trộm
 
@@ -17,6 +17,19 @@ Vào bờ, câu, rồi mang cá ra một trong bốn lối thoát mới bán đ�
 - **Drone** soi dọc bờ, ban đêm thấy thân nhiệt xuyên bụi rậm; mái che, tán cây và lặn thì nó không thấy. **Ca nô** không vào được chỗ cạn.
 - **Bị níu áo** thì đập `E` để giằng ra, mỗi chuyến một lần. Quẳng bao cá (`Z`) giữ chân người đuổi, ném đá (`R`) dụ họ đi chỗ khác.
 - **Mỗi đêm một chỉ tiêu** (18:00 tới 6:00, giờ trong game). Hụt thì nợ, hụt hai đêm liền bị giữ một bộ cần, ba đêm liền vào màn phạt: lao động công ích hoặc chuyến trả nợ. Không bao giờ mất cấp, sổ cá, bản đồ hay đồ đã mua. Không thích thì bật "Câu thong thả" trong Cài đặt.
+
+### Mức khó và nâng cấp (`N`)
+
+| Mức | Người gác (hẹp – rộng) | Giá cá | Chỉ tiêu |
+|---|---|---|---|
+| Dễ | 4 – 5 | −20% | ×0,7 |
+| Vừa | 6 – 8 | thường | ×1 |
+| Khó | 8 – 11, ca nô tuần sẵn | +35% | ×1,25 |
+| Ác mộng | 10 – 14, ca nô tuần sẵn, drone ra rất sớm | +80% | ×1,5 |
+
+Bản đồ tàu ngoài khơi có 1–2 người. Vùng nóng thêm tối đa 2 người. Giỏ còn cá thì chưa đổi mức được.
+
+Tiền câu trộm mua được chín món: giày chạy, sức bền, đế êm, áo tối màu, buồng phổi, ba lô, khoẻ tay, tai mắt, mối quen. Bậc cao đòi cấp cao hơn. Giá và tác dụng nằm trong `src/progress/perks.ts`.
 
 ## Rê mồi
 
@@ -41,7 +54,7 @@ Khi dòng, cá ra dấu khoảng 0,7 giây trước khi phóng chạy, đổi h�
 | `1`–`4` | Đổi bộ cần |
 | `L` / `V` / `K` / `[` `]` | Sonar: bật, đổi chế độ, khoá chỗ, đổi tầm quét |
 | `U` | Nhìn dưới nước theo mồi |
-| `M` / `B` / `F` / `O` | Bản đồ, cửa hàng, sổ cá, cài đặt |
+| `M` / `B` / `N` / `F` / `O` | Bản đồ, cửa hàng, nâng cấp và mức khó, sổ cá, cài đặt |
 | `J` / `Esc` | Ẩn hiện nhiệm vụ, tạm dừng |
 
 ## Phát triển

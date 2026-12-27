@@ -18,7 +18,7 @@ export class Drone {
   private beam = beamMesh(0xcfe4ff);
   private spot: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
   private shore: { x: number; z: number }[] = [];
-  private i = 0; private dir = 1; private wait = 150; private lostT = 0; private repT = 0;
+  private i = 0; private dir = 1; private wait = 150; private pace = 1; private lostT = 0; private repT = 0;
   private mark = new THREE.Vector3(); private home = new THREE.Vector3(); private vx = 0; private vz = 0; private t = 0;
 
   constructor(private world: WorldSceneBuilder, private report: (p: THREE.Vector3, first: boolean) => void, private say: (m: string) => void) {
@@ -28,10 +28,11 @@ export class Drone {
     this.group.add(this.body, this.beam, this.spot); this.group.visible = false;
   }
   public get flying() { return this.state !== 'off'; }
-  public reset(heat: number) {
+  public reset(heat: number, k = 1) {
+    this.pace = k;
     const W = this.world, e = W.extent, S = W.spawnPoint;
     this.state = 'off'; this.group.visible = false; this.expose01 = 0; this.light.power = 0; this.pos.y = -99;
-    this.enabled = !W.layout.small; this.wait = [150, 110, 75, 45][heat] ?? 45; this.shore = [];
+    this.enabled = !W.layout.small; this.wait = ([150, 110, 75, 45][heat] ?? 45) * k; this.shore = [];
     for (let x = e.minX + 14; x <= e.maxX - 14; x += 12) { let z = Math.max(e.minZ + 6, S.z - 60); while (z < Math.min(e.maxZ, S.z + 90) && W.sampleSurfaceWithRocks(x, z) > -0.2) z += 1.5; if (z < Math.min(e.maxZ, S.z + 90)) this.shore.push({ x, z: z - 3 }); }
     const h = W.layout.tower ?? { x: W.layout.zones.at(-1)?.x ?? 0, z: W.layout.zones.at(-1)?.z ?? 0, y: 6 };
     this.home.set(h.x, h.y + 3, h.z);
@@ -72,7 +73,7 @@ export class Drone {
     const dx = tx - this.pos.x, dz = tz - this.pos.z, d = Math.hypot(dx, dz) || 1, s = Math.min(v, d * 1.6);
     this.vx += ((dx / d) * s - this.vx) * Math.min(1, 1.8 * dt); this.vz += ((dz / d) * s - this.vz) * Math.min(1, 1.8 * dt);
     this.pos.x += this.vx * dt; this.pos.z += this.vz * dt;
-    if (this.state === 'home' && d < 3) { this.pos.y -= 5 * dt; if (this.pos.y <= this.home.y) { this.state = 'off'; this.group.visible = false; this.light.power = 0; this.wait = [240, 170, 120, 80][heat] ?? 80; return; } }
+    if (this.state === 'home' && d < 3) { this.pos.y -= 5 * dt; if (this.pos.y <= this.home.y) { this.state = 'off'; this.group.visible = false; this.light.power = 0; this.wait = ([240, 170, 120, 80][heat] ?? 80) * this.pace; return; } }
     else { const want = Math.max(0, this.world.sampleTerrainHeight(this.pos.x, this.pos.z)) + HIGH; this.pos.y += (want - this.pos.y) * Math.min(1, 1.2 * dt); }
 
     const gy = Math.max(0.05, this.world.sampleSurfaceWithRocks(this.pos.x, this.pos.z)), hot = this.state === 'track';

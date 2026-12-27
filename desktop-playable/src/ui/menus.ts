@@ -5,11 +5,12 @@ import type { SaveData, SaveStore } from '../save/saveStore';
 import { CHARACTER_PRESETS } from '../character/anglerController';
 import { formatVnd, Progression } from '../progress/progression';
 import { LURE_SHOP, MAX_TIER, requiredLevel, UPGRADE_LABEL, UpgradeKind, upgradePrice } from '../progress/catalog';
+import { DIFFICULTIES, perkLevel, perkPrice, PERKS } from '../progress/perks';
 import { esc } from './hud';
 import { LEGEND } from './paperMap';
 
-export type Tab = 'none' | 'pause' | 'maps' | 'shop' | 'log' | 'settings';
-const TABS: [Tab, string, string][] = [['pause', 'Tạm dừng', 'Esc'], ['maps', 'Bản đồ', 'M'], ['shop', 'Cửa hàng', 'B'], ['log', 'Sổ cá', 'F'], ['settings', 'Cài đặt', 'O']];
+export type Tab = 'none' | 'pause' | 'maps' | 'shop' | 'skills' | 'log' | 'settings';
+const TABS: [Tab, string, string][] = [['pause', 'Tạm dừng', 'Esc'], ['maps', 'Bản đồ', 'M'], ['shop', 'Cửa hàng', 'B'], ['skills', 'Nâng cấp', 'N'], ['log', 'Sổ cá', 'F'], ['settings', 'Cài đặt', 'O']];
 const CONTROLS: [string, string][] = [
   ['W A S D', 'Đi lại'], ['Shift', 'Giữ để chạy, bấm đúp để lộn'], ['Space', 'Nhảy; đang nấp thì nín thở'], ['C', 'Cúi, đi êm; đang bơi thì lặn'],
   ['Chuột trái', 'Giữ để ném, giữ để thu dây'], ['Chuột phải', 'Nhấp mồi, giật đóng lưỡi, ghì cần'], ['Lăn chuột', 'Tăng giảm côn máy'], ['A / D', 'Khi dòng cá: ghì cần ngược hướng cá'],
@@ -22,7 +23,7 @@ export interface MenuHost {
   currentMap: () => MapManifestRecord; info: () => string;
   travel: (m: MapManifestRecord) => void; resume: () => void; rest: (hour: number) => void;
   chart: (c: HTMLCanvasElement) => void; locked: () => string;
-  loadoutChanged: () => void; settingsChanged: () => void; setCharacter: (id: string) => Promise<void>; coin: () => void;
+  loadoutChanged: () => void; perksChanged: () => void; difficultyChanged: () => void; settingsChanged: () => void; setCharacter: (id: string) => Promise<void>; coin: () => void;
 }
 
 export class Menus {
@@ -42,7 +43,7 @@ export class Menus {
     if (this.tab === 'none') { this.root.innerHTML = ''; return; }
     const old = this.root.querySelector('.scroll')?.scrollTop ?? 0, same = this.root.dataset.tab === this.tab;
     this.root.dataset.tab = this.tab;
-    const body = this.tab === 'maps' ? this.maps() : this.tab === 'shop' ? this.shop() : this.tab === 'log' ? this.log() : this.tab === 'settings' ? this.settings() : this.pause();
+    const body = this.tab === 'maps' ? this.maps() : this.tab === 'shop' ? this.shop() : this.tab === 'skills' ? this.skills() : this.tab === 'log' ? this.log() : this.tab === 'settings' ? this.settings() : this.pause();
     this.root.innerHTML = `<div class="menu"><nav>${TABS.map(([t, l, k]) => `<button data-a="tab" data-v="${t}" class="${t === this.tab ? 'act' : ''}">${l}<kbd>${k}</kbd></button>`).join('')}<span class="grow"></span><b class="cash">${formatVnd(this.h.prog.state.cashVnd)}</b><button data-a="resume" class="primary">Câu tiếp</button></nav><div class="scroll">${body}</div></div>`;
     const c = this.root.querySelector('canvas.chart') as HTMLCanvasElement | null; if (c) this.h.chart(c);
     if (same) this.root.querySelector('.scroll')!.scrollTop = old;
@@ -84,6 +85,16 @@ export class Menus {
       }).join('')}</div>
       <div><h3>Mồi cho bộ cần này</h3><div class="line"><div><b>Mồi theo bộ</b><small>Có sẵn, không mất tiền</small></div><button data-a="lure" data-v="" class="${s.slotLure[i] ? '' : 'act'}">${s.slotLure[i] ? 'Dùng' : 'Đang dùng'}</button></div>
       ${lures.map(o => { const own = s.ownedLures.includes(o.spec.id), on = s.slotLure[i] === o.spec.id; return `<div class="line"><div><b>${esc(o.spec.name)}</b><small>${esc(o.hint)}</small></div><button data-a="lure" data-v="${o.spec.id}" class="${on ? 'act' : ''}" ${!own && s.cashVnd < o.priceVnd ? 'disabled' : ''}>${on ? 'Đang dùng' : own ? 'Dùng' : formatVnd(o.priceVnd)}</button></div>`; }).join('')}</div></section>`;
+  }
+
+  private skills() {
+    const { prog } = this.h, s = prog.state, d = prog.difficulty, block = this.h.locked() || (s.basket.length ? 'Trong giỏ còn cá, bán hoặc giấu xong mới đổi mức khó được.' : '');
+    const gia = (v: number) => (v === 1 ? 'giá thường' : `giá ${v > 1 ? '+' : '−'}${Math.round(Math.abs(v - 1) * 100)}%`);
+    return `<h3>Mức khó</h3><div class="diffs">${DIFFICULTIES.map(q => `<button data-a="diff" data-v="${q.id}" class="${q === d ? 'act' : ''}" ${q !== d && block ? 'disabled' : ''}><b>${q.name}</b><small>${q.note}</small><em>${q.narrow}–${q.wide} người gác · cá ${gia(q.price)} · chỉ tiêu ×${String(q.quota).replace('.', ',')}</em></button>`).join('')}</div>${block ? `<p class="note">${esc(block)}</p>` : ''}
+      <h3>Nâng cấp bản thân</h3><div class="perks">${PERKS.map(q => {
+        const t = s.perks[q.id] ?? 0, max = t >= q.max, price = perkPrice(t), low = s.level < perkLevel(t);
+        return `<div class="line"><div><b>${q.name} <span class="pips">${'●'.repeat(t)}${'○'.repeat(q.max - t)}</span></b><small>${t ? `Đang có: ${q.say(t)}` : 'Chưa nâng'}</small>${max ? '' : `<small class="next">Bậc tới: ${q.say(t + 1)}</small>`}</div><button data-a="perk" data-v="${q.id}" ${max || low || s.cashVnd < price ? 'disabled' : ''}>${max ? 'Tối đa' : low ? `Cần cấp ${perkLevel(t)}` : formatVnd(price)}</button></div>`;
+      }).join('')}</div>`;
   }
 
   private log() {
@@ -129,6 +140,8 @@ export class Menus {
       case 'slot': this.slot = Number(v); if (this.h.physics.phase === 'Idle') this.h.physics.equipSlot(this.slot); break;
       case 'debt': if (p.payDebt() > 0) { this.h.coin(); this.h.loadoutChanged(); } break;
       case 'up': if (p.buyUpgrade(this.slot, v as UpgradeKind)) { this.h.coin(); this.h.loadoutChanged(); } break;
+      case 'perk': if (p.buyPerk(v)) { this.h.coin(); this.h.perksChanged(); } break;
+      case 'diff': if (!this.h.locked() && p.setDifficulty(Number(v))) this.h.difficultyChanged(); break;
       case 'lure':
         if (v && !p.state.ownedLures.includes(v)) { if (!p.buyLure(v)) break; this.h.coin(); }
         p.equipLure(this.slot, v); this.h.loadoutChanged(); break;

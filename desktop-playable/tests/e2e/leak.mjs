@@ -8,4 +8,5 @@ const r = await g.evaluate(async () => {
   return log;
 });
 console.log(JSON.stringify(r)); await b.close();
-const ok = r.at(-1)[0] <= r[2][0] + 1 && r.at(-1)[1] <= r[2][1] + 2 && !errors.length; console.log(ok ? 'ĐẠT' : 'RÒ'); process.exit(ok ? 0 : 1);
+// Số texture lên xuống vài cái tuỳ người gác nào đang lọt vào khung hình, nên so mức cao nhất của nửa đầu với nửa sau; rò thật thì tăng đều mỗi vòng.
+const top = (l, k) => Math.max(...l.map(q => q[k])), ok = top(r.slice(4), 0) <= top(r.slice(1, 4), 0) + 1 && top(r.slice(4), 1) <= top(r.slice(1, 4), 1) + 2 && !errors.length; console.log(ok ? 'ĐẠT' : 'RÒ'); process.exit(ok ? 0 : 1);

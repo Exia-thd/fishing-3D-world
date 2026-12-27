@@ -4,12 +4,35 @@ import type { SpeciesRecord } from '../src/data/dataLoader';
 import { freshSave, parseSave, SaveStore } from '../src/save/saveStore';
 import { buildLoadouts, LURE_SHOP } from '../src/progress/catalog';
 import { isNight, Progression, questsFor, quotaFor } from '../src/progress/progression';
+import { DIFFICULTIES, perkFx, perkPrice, PERKS } from '../src/progress/perks';
 import type { CatchRecord } from '../src/ecosystem/ecosystem';
 
 const species = bundle.species as unknown as SpeciesRecord[];
 const store = () => ({ data: freshSave(), touch() {}, flush() {} }) as unknown as SaveStore;
 const rec = (i: number, kg: number): CatchRecord => ({ species: species[i], weightKg: kg, lengthCm: 50, morph: 'Normal', isIGFATrophy: false, circleHookBonus: false, mapName: 'x', timeStr: 't' });
 
+describe('mức khó và nâng cấp', () => {
+  it('khó hơn thì đông người hơn, cá được giá hơn', () => {
+    for (let i = 1; i < 4; i++) for (const k of ['wide', 'narrow', 'sight', 'speed', 'price', 'quota'] as const) expect(DIFFICULTIES[i][k]).toBeGreaterThan(DIFFICULTIES[i - 1][k]);
+    expect(quotaFor(1, 1)).toBe(800000); expect(quotaFor(1, 1.5)).toBe(1200000);
+  });
+  it('còn cá trong giỏ thì không đổi được; giữa đêm thì chỉ tiêu không giảm', () => {
+    const p = new Progression(store()); p.startNight(); expect(p.setDifficulty(3)).toBe(true); expect(p.state.night.quota).toBe(1200000);
+    expect(p.setDifficulty(0)).toBe(true); expect(p.state.night.quota).toBe(1200000);
+    p.keepFish(rec(0, 3)); expect(p.setDifficulty(3)).toBe(false); expect(p.state.settings.difficulty).toBe(0);
+  });
+  it('mua nâng cấp: trừ tiền, chặn theo cấp và tiền, có trần', () => {
+    const p = new Progression(store()); expect(p.buyPerk('chay')).toBe(true); expect(p.state.cashVnd).toBe(1500000 - perkPrice(0)); expect(p.fx.run).toBeGreaterThan(1);
+    p.state.cashVnd = 1e9; expect(p.buyPerk('chay')).toBe(false); p.state.level = 20;
+    for (const q of PERKS) { for (let i = 0; i < 9; i++) p.buyPerk(q.id); expect(p.state.perks[q.id]).toBe(q.max); }
+    expect(p.buyPerk('khong-co')).toBe(false); expect(p.fx.mash).toBe(4); expect(p.fx.load).toBeGreaterThan(0); expect(p.fx.fine).toBeGreaterThan(0);
+    expect(Object.values(perkFx({})).every(Number.isFinite)).toBe(true);
+  });
+  it('file lưu cũ hoặc hỏng: mức Vừa, chưa nâng gì', () => {
+    const o = JSON.parse(JSON.stringify(freshSave())); delete o.perks; delete o.settings.difficulty; const a = parseSave(JSON.stringify(o)); expect(a.settings.difficulty).toBe(1); expect(a.perks).toEqual({});
+    const b = parseSave(JSON.stringify({ ...o, perks: { chay: 99, tai: -3, la: 2 }, settings: { difficulty: 'x' } })); expect(b.perks).toEqual({ chay: 5 }); expect(b.settings.difficulty).toBe(1);
+  });
+});
 describe('tiến trình', () => {
   it('việc phụ đổi theo đêm và giữ nguyên trong đêm', () => {
     expect(questsFor('dem-3')).toEqual(questsFor('dem-3'));
@@ -41,7 +64,7 @@ describe('tiến trình', () => {
     expect(p.canBeg).toBe(false);
   });
   it('chỉ tiêu theo cấp và giờ đêm', () => {
-    expect([1, 2, 17, 40].map(quotaFor)).toEqual([800000, 1000000, 4000000, 4000000]);
+    expect([1, 2, 17, 40].map(l => quotaFor(l))).toEqual([800000, 1000000, 4000000, 4000000]);
     expect([5.9, 6, 12, 17.9, 18, 23].map(isNight)).toEqual([true, false, false, false, true, true]);
   });
   it('hụt ba đêm liền: nợ, giữ cần, màn phạt; không mất cấp, sổ cá hay đồ đã mua', () => {

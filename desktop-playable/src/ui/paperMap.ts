@@ -1,7 +1,7 @@
 import type { WorldSceneBuilder } from '../world/worldBuilder';
 import { HIDE_VI } from '../world/zones';
 
-export interface MapMarks { player: { x: number; z: number; yaw: number }; watched: number; heat: number; stashed: (i: number) => number }
+export interface MapMarks { player: { x: number; z: number; yaw: number }; watched: number; heat: number; stashed: (i: number) => number; guards?: { x: number; z: number }[] }
 /** Bản đồ giấy vẽ từ chính địa hình đang chơi: bờ nước, khu, lối thoát, chỗ nấp, hốc giấu. */
 export function drawPaperMap(c: HTMLCanvasElement, W: WorldSceneBuilder, m: MapMarks) {
   const e = W.extent, L = W.layout, w = e.maxX - e.minX, h = e.maxZ - e.minZ, g = c.getContext('2d')!;
@@ -28,6 +28,7 @@ export function drawPaperMap(c: HTMLCanvasElement, W: WorldSceneBuilder, m: MapM
   const label = (t: string, x: number, y: number, col: string, font: string) => { g.font = font; const half = g.measureText(t).width / 2 + 4, px = Math.max(half, Math.min(cw - half, x)); g.lineWidth = 4; g.strokeStyle = 'rgba(238, 228, 198, .92)'; g.strokeText(t, px, y); g.fillStyle = col; g.fillText(t, px, y); };
   for (const z of L.zones) label(z.name, X(z.x), Y(z.z) - 14, '#3a3020', 'italic 700 16px Cambria, "Times New Roman", serif');
   L.exits.forEach((q, i) => { const bad = m.watched === i, x = X(q.x), y = Y(q.z); g.fillStyle = bad ? '#a5281c' : '#1f6b46'; g.fillRect(x - 7, y - 7, 14, 14); g.fillStyle = '#fff'; g.font = '700 11px "Segoe UI"'; g.fillText(bad ? '!' : '→', x, y + 4); label(bad ? `${q.name} (bị canh)` : q.name, x, y + 21, bad ? '#8f1f14' : '#124a2f', '600 12px "Segoe UI", sans-serif'); });
+  for (const q of m.guards ?? []) dot(q.x, q.z, 5, '#c22a1c');
   const px = X(m.player.x), py = Y(m.player.z); g.save(); g.translate(px, py); g.rotate(-m.player.yaw); g.fillStyle = '#e2451f'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, -11); g.lineTo(7, 8); g.lineTo(0, 4); g.lineTo(-7, 8); g.closePath(); g.fill(); g.stroke(); g.restore();
 }
-export const LEGEND = `<span class="k me">bạn</span><span class="k ex">lối thoát</span><span class="k ro">chỗ nấp có mái (${[HIDE_VI.duct, HIDE_VI.boat, HIDE_VI.tarp].join(', ')})</span><span class="k re">${HIDE_VI.reed}, cúi xuống là khuất</span><span class="k st">hốc giấu cá</span>`;
+export const LEGEND = `<span class="k me">bạn</span><span class="k ex">lối thoát</span><span class="k ro">chỗ nấp có mái (${[HIDE_VI.duct, HIDE_VI.boat, HIDE_VI.tarp].join(', ')})</span><span class="k re">${HIDE_VI.reed}, cúi xuống là khuất</span><span class="k st">hốc giấu cá</span><span class="k gu">người gác (cần nâng cấp Tai mắt)</span>`;

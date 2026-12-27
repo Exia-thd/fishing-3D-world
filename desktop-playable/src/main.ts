@@ -1,3 +1,4 @@
+import { DIFFICULTIES } from './progress/perks';
 import * as THREE from 'three';
 import './styles.css';
 import { loadCanonicalDatasets, MapManifestRecord } from './data/dataLoader';
@@ -208,6 +209,8 @@ async function bootstrap() {
   };
   /** Chuyến trả nợ luôn chơi ở mức nóng nhất. */
   const heatNow = () => (prog.state.penalty === 'heist' ? 3 : prog.heatOf(current.mapId));
+  const applyPerks = () => { angler.fx = guards.fx = prog.fx; guards.tune = prog.difficulty; if (prog.fx.intel >= 1) trip.knowsWatched = true; };
+  const difficultyChanged = () => { applyPerks(); void guards.spawnForMap(heatNow()).then(() => trip.begin(false)); };
   const loadMap = async (map: MapManifestRecord) => {
     loading = true;
     angler.releaseInput();
@@ -223,6 +226,7 @@ async function bootstrap() {
     sonar.reset();
     fishSys.populateForMap(map, world.submergedSnags, world.sampleTerrainHeight);
     if (prog.state.hunted === map.mapId) { prog.setHunted(''); prog.addHeat(map.mapId, 1); hud.toast('Lần trước bỏ chạy giữa chừng, vùng này nóng thêm một nấc.', 'warn', 6); }
+    applyPerks();
     await guards.spawnForMap(heatNow());
     trip.begin(true);
     guards.group.visible = true;
@@ -234,7 +238,7 @@ async function bootstrap() {
     compileBoth(scene);
     const programs = (renderer.info.programs ?? []) as unknown as { isReady(): boolean }[], t0 = performance.now();
     while (performance.now() - t0 < 15000 && !programs.every(p => p.isReady())) await new Promise(r => setTimeout(r, 12));
-    draw();
+    guards.warm(draw);
     loading = false;
   };
   const travel = async (m: MapManifestRecord) => {
@@ -258,9 +262,9 @@ async function bootstrap() {
   const menus: Menus = new Menus({
     maps, species, prog, store, physics, currentMap: () => current, info: () => hud.gpuLine,
     travel: m => void travel(m), resume, rest,
-    chart: c => drawPaperMap(c, world, { player: { x: angler.root.position.x, z: angler.root.position.z, yaw: angler.yaw }, watched: trip.knowsWatched ? guards.watchedExit : -1, heat: heatNow(), stashed: i => prog.stashOf(`${current.mapId}:${i}`).length }),
+    chart: c => drawPaperMap(c, world, { player: { x: angler.root.position.x, z: angler.root.position.z, yaw: angler.yaw }, watched: trip.knowsWatched ? guards.watchedExit : -1, heat: heatNow(), stashed: i => prog.stashOf(`${current.mapId}:${i}`).length, guards: prog.fx.intel >= 2 ? guards.guards.map(q => q.root.position) : [] }),
     locked: () => (guards.alarmed ? 'Đang bị truy đuổi, cắt đuôi xong mới nghỉ hoặc đi nơi khác được.' : prog.state.penalty ? 'Đang trong màn phạt, xong mới nghỉ hoặc đi nơi khác được.' : ''),
-    loadoutChanged: () => applyLoadouts(physics, prog.state), settingsChanged: applySettings, setCharacter, coin: () => audio.playCoin()
+    loadoutChanged: () => applyLoadouts(physics, prog.state), perksChanged: applyPerks, difficultyChanged, settingsChanged: applySettings, setCharacter, coin: () => audio.playCoin()
   });
 
   document.addEventListener('pointerlockchange', () => {
@@ -272,7 +276,7 @@ async function bootstrap() {
   canvas.addEventListener('click', () => { if (!locked && !loading && !hud.panelOpen) lock(); });
   window.addEventListener('blur', clearInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { clearInput(); store.flush(); } });
-  const TAB_KEYS: Record<string, Tab> = { KeyM: 'maps', KeyB: 'shop', Tab: 'shop', KeyF: 'log', KeyO: 'settings' };
+  const TAB_KEYS: Record<string, Tab> = { KeyM: 'maps', KeyB: 'shop', Tab: 'shop', KeyN: 'skills', KeyF: 'log', KeyO: 'settings' };
   window.addEventListener('keydown', e => {
     if (['Tab', 'Space', 'AltLeft', 'AltRight'].includes(e.code)) e.preventDefault();
     if (e.repeat || title || loading) return;
@@ -411,6 +415,7 @@ async function bootstrap() {
     if (!shown && !angler.hidden && prog.state.penalty !== 'labour') {
       if (hot || prog.state.basket.length) { const e = L.exits.map((q, i) => ({ q, bad: trip.knowsWatched && i === guards.watchedExit })).sort((a, b) => d(a.q) + (a.bad ? 200 : 0) - d(b.q) - (b.bad ? 200 : 0))[0]; if (e) list.push({ x: e.q.x, y: e.q.y + 2.2, z: e.q.z, text: `${e.q.name} ${d(e.q).toFixed(0)} m`, cls: e.bad ? 'bad' : 'exit' }); }
       if (hot) for (const q of L.hides.filter(q => d(q) < 60 && d(q) > 1.5).sort((a, b) => d(a) - d(b)).slice(0, 2)) list.push({ x: q.x, y: q.y + 1.9, z: q.z, text: `${HIDE_VI[q.kind]} ${d(q).toFixed(0)} m`, cls: 'hide' });
+      if (!hot && prog.fx.intel >= 3) { const q = guards.guards.map(k => k.root.position).filter(k => d(k) < 45).sort((a, b) => d(a) - d(b))[0]; if (q) list.push({ x: q.x, y: q.y + 2.1, z: q.z, text: `người gác ${d(q).toFixed(0)} m`, cls: 'guard' }); }
     } else if (prog.state.penalty === 'labour') { const t = trip.trash.slice().sort((a, b) => d(a) - d(b))[0]; if (t) list.push({ x: t.x, y: t.m.position.y + 1.1, z: t.z, text: `rác ${d(t).toFixed(0)} m`, cls: 'exit' }); }
     const w = window.innerWidth, h = window.innerHeight;
     for (let i = 0; i < 3; i++) {
@@ -462,12 +467,14 @@ async function bootstrap() {
   const paint = () => {
     t.innerHTML = `<h1>Câu Trộm Cá</h1><p>${current.displayNameVI}. Câu trộm, bỏ giỏ, chạy ra lối thoát mới bán được. Có người gác, có drone, và có một món nợ phải trả mỗi đêm.</p>
       <div class="who">${CHARACTER_PRESETS.map(c => `<button data-c="${c.id}" class="${c.id === angler.activeCharacterId ? 'act' : ''}">${c.label}</button>`).join('')}</div>
+      <div class="who diff">${DIFFICULTIES.map(q => `<button data-d="${q.id}" class="${q === prog.difficulty ? 'act' : ''}" title="${q.note}" ${q !== prog.difficulty && (prog.state.basket.length || prog.state.penalty) ? 'disabled' : ''}>${q.name}</button>`).join('')}</div>
       <button id="btn-start-play">${prog.state.totalCaught ? 'Câu tiếp' : 'Bắt đầu câu'}</button>`;
   };
   paint();
   t.addEventListener('click', async e => {
     const b = (e.target as HTMLElement).closest('button');
     if (b?.dataset.c) { await setCharacter(b.dataset.c); paint(); }
+    else if (b?.dataset.d) { if (prog.setDifficulty(Number(b.dataset.d))) difficultyChanged(); paint(); }
     else if (b?.id === 'btn-start-play') { title = false; t.remove(); angler.resetPosition(); lock(); if (prog.state.penalty === 'choose') penaltyPanel(); }
   });
   hud.el('menu-root').after(t);

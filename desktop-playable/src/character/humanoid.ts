@@ -32,15 +32,31 @@ export class Humanoid {
   private arms: Record<Side, Arm>;
   private bones = new Map<string, THREE.Bone>();
 
-  constructor(gltf: GLTF) {
+  /** `cull`: bỏ qua khi ra ngoài khung hình (người gác). Nhân vật chính luôn ở trong khung nên khỏi. */
+  constructor(gltf: GLTF, cull = false) {
     this.root = SkeletonUtils.clone(gltf.scene);
+    this.shareSkeleton();
     this.root.traverse(o => {
       if ((o as THREE.Bone).isBone && !this.bones.has(o.name)) this.bones.set(o.name, o as THREE.Bone);
       if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; }
     });
+    if (cull) {
+      this.root.updateMatrixWorld(true);
+      this.root.traverse(o => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh) { m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.5).applyMatrix4(m.matrixWorld.clone().invert()); m.frustumCulled = true; } });
+    }
     this.mixer = new THREE.AnimationMixer(this.root);
     for (const c of gltf.animations) this.actions.set(c.name as ClipName, this.mixer.clipAction(c));
     this.arms = { L: this.findArm('L'), R: this.findArm('R') };
+  }
+
+  /** Bản sao của three cho mỗi mảnh lưới một khung xương riêng dù chung xương, nên mỗi khung hình tính và gửi trùng cả chục lần. */
+  private shareSkeleton() {
+    const got: THREE.Skeleton[] = [];
+    this.root.traverse(o => {
+      const m = o as THREE.SkinnedMesh; if (!m.isSkinnedMesh) return;
+      const k = m.skeleton, same = got.find(q => q.bones.length === k.bones.length && q.bones.every((b, i) => b === k.bones[i]) && q.boneInverses.every((v, i) => v.equals(k.boneInverses[i])));
+      if (same) m.skeleton = same; else got.push(k);
+    });
   }
 
   public bone(name: string) { return this.bones.get('Bip01_' + name)!; }

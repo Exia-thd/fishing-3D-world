@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { RealisticAssetManager } from '../assets/assetManager';
+import { NO_REFLECT_LAYER } from '../world/water';
 import type { WorldSceneBuilder } from '../world/worldBuilder';
+import { DIFFICULTIES, Difficulty, NO_PERKS, PerkFx } from '../progress/perks';
 import type { HideSpot } from '../world/zones';
 import { Humanoid } from '../character/humanoid';
 import { Drone } from './drone';
@@ -52,6 +54,9 @@ export class PatrolGuardSystem {
   public night01 = 0;
   /** Bị bắt mấy chuyến liền thì họ nhận ra mình chậm hơn một chút. */
   public mercy = 1;
+  /** Mức khó và đồ nâng cấp của người chơi, main.ts gán vào trước khi rải người. */
+  public tune: Difficulty = DIFFICULTIES[1];
+  public fx: PerkFx = NO_PERKS;
 
   private lights = new LightPool();
   private fans: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial; g: Guard | null; t: number }[] = [];
@@ -102,21 +107,30 @@ export class PatrolGuardSystem {
     const gltf = await this.assets.loadPerson('guard');
     if (token !== this.token) return;
     this.clear();
-    this.drone.reset(heat); this.boat.reset(heat);
+    this.drone.reset(heat, this.tune.drone); this.boat.reset(heat, this.tune.boat);
     if (!gltf) return;
-    const wide = this.world.extent.maxX - this.world.extent.minX > 400, n = L.small ? 1 : Math.min(L.routes.length, (wide ? 4 : 3) + Math.min(2, heat)), routes = L.routes.slice().sort((a, b) => hyp(a[0], S) - hyp(b[0], S)).filter((_, i, l) => i < n - 1 || i === l.length - 1).slice(0, n);
+    const wide = this.world.extent.maxX - this.world.extent.minX > 400, n = L.small ? this.tune.ship : (wide ? this.tune.wide : this.tune.narrow) + Math.min(2, heat), R = L.routes.length;
+    // Khu cấm (tuyến cuối cùng) luôn có người; còn lại chia đều, hết tuyến thì hai người đi chung một vòng ở hai đầu
+    const order = L.routes.map((_, i) => i).sort((a, b) => (b === R - 1 ? 1 : 0) - (a === R - 1 ? 1 : 0) || hyp(L.routes[a][0], S) - hyp(L.routes[b][0], S)), routes = R ? Array.from({ length: n }, (_, i) => L.routes[order[i % R]]) : [];
     // Mỗi chuyến có một lối thoát bị canh, nên đường về hôm nay chưa chắc là đường về hôm qua.
     this.watchedExit = L.small || L.exits.length < 3 ? -1 : Math.floor(seed * L.exits.length) % L.exits.length;
     if (heat >= 1 && this.watchedExit >= 0) { const e = L.exits[this.watchedExit], pts: P2[] = []; for (let a = 0; a < 4; a++) { const k = this.world.nav.nearest(e.x + Math.cos(a * 1.57) * 11, e.z + Math.sin(a * 1.57) * 11, 3); if (k >= 0) pts.push(this.world.nav.at(k)); } if (pts.length > 1) routes[routes.length - 1] = pts; }
     routes.forEach((route, id) => {
-      const root = new THREE.Group(), human = new Humanoid(gltf);
+      const root = new THREE.Group(), human = new Humanoid(gltf, true);
       root.add(human.root); human.play('walk', 1, 0);
-      let s = 0; if (!L.small) route.forEach((p, i) => { if (hyp(p, S) > hyp(route[s], S)) s = i; });
+      let s = 0; route.forEach((p, i) => { if (hyp(p, S) > hyp(route[s], S)) s = i; });
+      const lap = Math.floor(id / Math.max(1, R)); if (lap) { const far = route.map((p, i) => ({ i, d: hyp(p, S), m: Math.min(...this.guards.map(g => hyp(g.root.position, p))) })).filter(q => q.d > (L.small ? 0 : 40)).sort((a, b) => b.m - a.m); if (far.length) s = far[0].i; }
       const start = route[s]; root.position.set(start.x, this.world.sampleSurfaceWithRocks(start.x, start.z), start.z);
       const torch = new THREE.Mesh(TORCH, TORCH_MAT); torch.position.set(-0.24, 1.1, 0.42); root.add(torch);
       this.group.add(root);
       this.guards.push({ id, root, human, torch: { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, angle: HALF * 0.85, range: 28, power: 110 }, mood: 'patrol', route, wp: (s + 1) % route.length, wait: 0, lookYaw: 0, aware: 0, sees: false, burst: 4.5, speed: 0, goal: null, path: [], pi: 0, pathFor: { x: 0, z: 0 }, pathT: 0, fails: 0, todo: [], poke: 0, pokeAt: null, pokeNoise: 0, stun: 0, stuckT: 0, sx: start.x, sz: start.z, animT: 0, shadow: true, hearT: 0, doubt: { ...start }, wake: 0 });
     });
+  }
+  /** Vẽ thử một người gác lúc màn chờ còn hiện, để lần đầu họ bước vào khung hình không khựng. */
+  public warm(draw: () => void) {
+    const g = this.guards[0]; if (!g) { draw(); return; }
+    const v = g.root.visible, l: THREE.Object3D[] = []; g.root.visible = true; g.root.traverse(o => { if (o.frustumCulled) { l.push(o); o.frustumCulled = false; } });
+    draw(); g.root.visible = v; for (const o of l) o.frustumCulled = true;
   }
   private calm() { this.alertMeter01 = 0; this.globalState = 'Patrol'; this.chaseT = 0; this.searchT = 0; this.intel.age = 999; this.inspect = null; this.burned = null; for (const g of this.guards) { g.mood = 'patrol'; g.aware = 0; g.todo = []; g.poke = 0; g.pokeAt = null; g.goal = null; g.path = []; g.stun = 0; } }
   /** Sau khi bị bắt hoặc thoát hẳn: ai về chỗ nấy, cho người chơi vài giây thở. */
@@ -168,7 +182,7 @@ export class PatrolGuardSystem {
     this.cooldown = Math.max(0, this.cooldown - dt); this.grace = Math.max(0, this.grace - dt); this.barkT = Math.max(0, this.barkT - dt);
     const I = this.intel; I.age += dt; if (I.radio > 0 && (I.radio -= dt) <= 0 && this.globalState === 'Chase') { this.onRadio?.(); this.bark(SAY.radio); }
     this.pathBudget = 1; this.nearestGuardDistM = 999; this.seenNow = false; this.inspect = null; this.hushOk = p.hush ? 1 : 0;
-    const wary = this.wary > 0 ? 1.18 : 1, base = sightRange(light01, p.crouching, p.rodStashed) * wary, chase = this.globalState === 'Chase';
+    const wary = this.wary > 0 ? 1.18 : 1, base = sightRange(light01, p.crouching, p.rodStashed) * wary * this.tune.sight * this.fx.sight, chase = this.globalState === 'Chase';
     let top = 0;
 
     // Ai đuổi thẳng, ai vòng chặn: xếp theo khoảng cách tới chỗ thấy lần cuối
@@ -181,7 +195,7 @@ export class PatrolGuardSystem {
       if (g.sees) {
         this.seenNow = true;
         // Từ lúc lọt vào mắt tới lúc bị nhận ra: 0,5 giây khi sát bên, hơn 2,5 giây ở cuối tầm nhìn.
-        const u = Math.min(1, d / range), need = (0.5 + 2.4 * Math.pow(u, 1.5)) * (p.fishing ? 0.8 : 1) * (p.rodStashed && !p.crouching ? 1.35 : 1) * (this.alarmed ? 0.45 : 1) * this.mercy;
+        const u = Math.min(1, d / range), need = (0.5 + 2.4 * Math.pow(u, 1.5)) * (p.fishing ? 0.8 : 1) * (p.rodStashed && !p.crouching ? 1.35 : 1) * (this.alarmed ? 0.45 : 1) * this.mercy * this.tune.notice;
         g.aware = Math.min(1, g.aware + dt / need); g.doubt = { x: p.pos.x, z: p.pos.z };
         if (g.aware >= 1) { if (g.mood !== 'chase') { g.mood = 'chase'; if (this.globalState === 'Patrol' || this.globalState === 'Suspicious' || this.globalState === 'Wary') g.wake = 0.9; this.bark(SAY.chase, g); if (p.reeds || p.hidden) this.burned = p.hidden ?? p.reeds; } this.report(p.pos.x, p.pos.z, !chase, p.vel.x, p.vel.z); }
       } else {
@@ -215,14 +229,14 @@ export class PatrolGuardSystem {
   }
 
   private startSearch() {
-    this.globalState = 'Search'; this.searchT = 35 + Math.random() * 15; this.bark(SAY.lost);
+    this.globalState = 'Search'; this.searchT = (35 + Math.random() * 15) * this.tune.search; this.bark(SAY.lost);
     const I = this.intel, W = this.world, sp = Math.hypot(I.vx, I.vz), ax = I.x + (sp > 0.5 ? (I.vx / sp) * 9 : 0), az = I.z + (sp > 0.5 ? (I.vz / sp) * 9 : 0);
     // Lục theo suy đoán: chỗ nấp gần hướng chạy nhất, xen mấy điểm bất kỳ. Không ai được mách chỗ thật.
     const hides = W.layout.hides.map(h => ({ h, s: Math.hypot(h.x - ax, h.z - az) + Math.random() * 14 })).filter(q => Math.hypot(q.h.x - I.x, q.h.z - I.z) < 34).sort((a, b) => a.s - b.s).map(q => q.h);
     if (this.burned && hides.includes(this.burned)) { hides.splice(hides.indexOf(this.burned), 1); hides.unshift(this.burned); }
     this.guards.slice().sort((a, b) => hyp(a.root.position, I) - hyp(b.root.position, I)).forEach((g, i) => {
-      if (i > 2 && g.mood !== 'chase') return;
-      if (i > 3) { g.mood = 'patrol'; g.goal = null; return; }
+      if (i > 2 && i >= this.tune.pack - 1 && g.mood !== 'chase') return;
+      if (i >= this.tune.pack) { g.mood = 'patrol'; g.goal = null; return; }
       g.mood = 'search'; g.goal = null; g.todo = [{ p: { x: I.x + (Math.random() - 0.5) * i * 8, z: I.z + (Math.random() - 0.5) * i * 8 }, hide: null }]; g.aware = Math.min(g.aware, 0.6);
       for (let k = i; k < Math.min(hides.length, 5); k += 3) g.todo.push({ p: { x: hides[k].ax, z: hides[k].az }, hide: hides[k] });
       for (let k = 0; k < 3; k++) { const a = Math.random() * 6.28, r = 8 + Math.random() * 20, c = W.nav.nearest(ax + Math.cos(a) * r, az + Math.sin(a) * r, 4); if (c >= 0) g.todo.push({ p: W.nav.at(c), hide: null }); }
@@ -235,7 +249,7 @@ export class PatrolGuardSystem {
     const gp = g.root.position, I = this.intel;
     if (g.stun > 0) { g.stun -= dt; g.goal = null; g.speed = 0; if (g.stun <= 0 && this.sack && Math.hypot(this.sack.x - gp.x, this.sack.z - gp.z) < 2.6) { this.sack = null; this.onSackTaken?.(); } return; }
     if (this.globalState === 'Chase') {
-      const knows = g.sees || g.mood === 'chase' || (I.radio <= 0 && order < 4);
+      const knows = g.sees || g.mood === 'chase' || (I.radio <= 0 && order < this.tune.pack);
       if (knows) {
         g.mood = 'chase';
         if (this.sack && Math.hypot(this.sack.x - gp.x, this.sack.z - gp.z) < 2.2) { g.stun = 6; this.bark(['Bao cá của nó đây rồi, giữ lấy!'], g); return; }
@@ -243,7 +257,7 @@ export class PatrolGuardSystem {
         g.goal = g.sees && d < 14 ? { x: p.pos.x, z: p.pos.z } : { x: I.x + I.vx * lead, z: I.z + I.vz * lead };
         // Còn thấy thì rượt hết sức; khuất mắt rồi thì vừa chạy vừa ngó, nên cắt tầm nhìn đáng giá hơn chạy thẳng
         const blind = !this.seenNow && I.age > 1.2, spr = !blind && g.burst > 0 && (d < 26 || !g.sees); g.burst = spr ? g.burst - dt : Math.min(4.5, g.burst + dt * 0.45); if (g.burst <= 0) g.burst = -2.5;
-        g.speed = g.wake > 0 ? 1.5 : spr ? 6.3 : blind ? 4.1 : 5.1; g.wake -= dt;
+        g.speed = (g.wake > 0 ? 1.5 : spr ? 6.3 : blind ? 4.1 : 5.1) * this.tune.speed; g.wake -= dt;
         const reach = Math.abs(p.pos.y - gp.y) < 1.7 && !p.hidden && !p.boating && !(p.swimming && p.pos.y < -1.2 && this.world.sampleTerrainHeight(p.pos.x, p.pos.z) < -1.6);
         if (d < 1.35 && reach && (g.sees || !p.reeds)) this.grab('guard');
         else if (p.hidden && p.hidden === this.burned && Math.hypot(p.hidden.x - gp.x, p.hidden.z - gp.z) < p.hidden.r + 1.4) this.grab('guard');
@@ -258,8 +272,8 @@ export class PatrolGuardSystem {
         g.root.rotation.y += wrap(Math.atan2(h.x - gp.x, h.z - gp.z) - g.root.rotation.y) * Math.min(1, 6 * dt);
         if (mine) {
           if (!this.hushOk) g.pokeNoise += dt;
-          this.inspect = { left01: Math.max(0, g.poke / 2.4), noise01: Math.min(1, g.pokeNoise / 0.7) };
-          if (h === this.burned || g.pokeNoise > 0.7) { this.burned = h; g.pokeAt = null; this.bark(['Đây rồi! Ra đây!'], g); this.report(p.pos.x, p.pos.z, true); g.mood = 'chase'; this.grab('guard'); return; }
+          this.inspect = { left01: Math.max(0, g.poke / 2.4), noise01: Math.min(1, g.pokeNoise / (0.7 * this.fx.hush)) };
+          if (h === this.burned || g.pokeNoise > 0.7 * this.fx.hush) { this.burned = h; g.pokeAt = null; this.bark(['Đây rồi! Ra đây!'], g); this.report(p.pos.x, p.pos.z, true); g.mood = 'chase'; this.grab('guard'); return; }
         }
         if (g.poke <= 0) { g.pokeAt = null; g.todo.shift(); }
         return;
@@ -319,7 +333,7 @@ export class PatrolGuardSystem {
   private pose(g: Guard, dt: number, d: number) {
     const h = g.human, v = g.speed, far = d > 120;
     g.root.visible = !far; if (far) return;
-    const sh = d < 38; if (sh !== g.shadow) { g.shadow = sh; h.root.traverse(o => { if ((o as THREE.Mesh).isMesh) o.castShadow = sh; }); }
+    const sh = d < 38; if (sh !== g.shadow) { g.shadow = sh; h.root.traverse(o => { if ((o as THREE.Mesh).isMesh) { o.castShadow = sh; o.layers.set(sh ? 0 : NO_REFLECT_LAYER); } }); }
     if (g.stun > 0 || g.pokeAt) h.play('kneel', 1, 0.3); else if (v > 4) h.play('sprint', v / 6.2); else if (v > 1.7) h.play('jog', v / 3.4); else if (v > 0.1) h.play('walk', v / 1.45); else h.play('idle', 1);
     g.animT += dt; const every = d < 30 ? 0 : d < 70 ? 1 / 22 : 1 / 11;
     if (g.animT >= every) { h.update(g.animT); g.animT = 0; }

@@ -1,11 +1,11 @@
 // "cửaSổ" là p95 của từng đoạn 2 giây: máy đang có việc khác thì chỉ vài đoạn bị xấu.
-// Phân bố thời gian khung hình khi đang chơi, bỏ giới hạn 60 Hz: node tests/e2e/pace.mjs MAP_001,MAP_xxx [giờ] [rượt]
+// Phân bố thời gian khung hình khi đang chơi, bỏ giới hạn 60 Hz: node tests/e2e/pace.mjs MAP_001,MAP_xxx [giờ] [rượt] [mức khó 0–3]
 // Thêm chữ "rượt": bị cả người gác, drone đuổi trong lúc chạy vòng qua các khu của bản đồ.
 import { open, sleep } from './lib.mjs';
-const { b, g } = await open({ uncapped: true }), hour = +(process.argv[3] ?? 8.2), hunt = process.argv[4] === 'rượt';
+const { b, g } = await open({ uncapped: true }), hour = +(process.argv[3] ?? 8.2), hunt = process.argv[4] === 'rượt', diff = +(process.argv[5] ?? 1);
 await g.mouse.move(740, 450);
 for (const id of process.argv[2].split(',')) {
-  await g.evaluate(async (id, h, hunt) => { const G = __g; if (!hunt) G.guards.tick = () => {}; G.eco.timeOfDay = h; G.prog.state.settings.autoRes = false; const m = G.maps.find(q => q.mapId === id || q.biomeId === id); if (m.mapId !== G.prog.state.lastMapId) await G.loadMap(m); }, id, hour, hunt);
+  await g.evaluate(async (id, h, hunt, diff) => { const G = __g; if (!hunt) G.guards.tick = () => {}; G.eco.timeOfDay = h; G.prog.state.settings.difficulty = diff; G.prog.state.settings.autoRes = false; const m = G.maps.find(q => q.mapId === id || q.biomeId === id); if (diff !== 1 || m.mapId !== G.prog.state.lastMapId) await G.loadMap(m); }, id, hour, hunt, diff);
   await sleep(2500); if (!hunt) { await g.mouse.down(); await sleep(350); await g.mouse.up(); }
   if (hunt) await g.evaluate(() => { const G = __g, S = G.guards, A = G.angler, W = G.world; S.onPlayerCaught = () => {}; A.rodStashed = true; G.prog.state.settings.relaxed = true; S.grace = 0; S.drone.wait = 0; const Z = W.layout.zones; let k = 0, path = [], pi = 0, t = 0; const go = () => { t += 1; const p = A.root.position; if (!path || pi >= path.length) { const z = Z[++k % Z.length], c = W.nav.nearest(z.x, z.z, 12); path = c >= 0 ? W.nav.path(p.x, p.z, W.nav.at(c).x, W.nav.at(c).z) : null; pi = 1; } if (path && path[pi]) { const q = path[pi]; if (Math.hypot(q.x - p.x, q.z - p.z) < 1.5) pi++; else A.yaw = Math.atan2(q.x - p.x, q.z - p.z); } A.stamina = 100; G.keys.add('KeyW'); G.keys.add('ShiftLeft'); if (t % 60 === 1) S.report(p.x, p.z, false); window.__hunt = S.globalState + ' drone:' + S.drone.flying + ' khu:' + k; requestAnimationFrame(go); }; go(); });
   await g.evaluate(() => { // thời gian GPU của riêng game, không dính việc của tiến trình khác

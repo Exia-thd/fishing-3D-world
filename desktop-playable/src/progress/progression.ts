@@ -4,6 +4,8 @@ import { bodyOf } from '../fish/fishBodies';
 import type { QuestState, SaveData, SaveStore } from '../save/saveStore';
 import { BASE_PRICE, LURE_SHOP, MAX_TIER, requiredLevel, UpgradeKind, upgradePrice } from './catalog';
 
+import { Difficulty, difficultyOf, PerkFx, perkFx, perkLevel, perkPrice, PERKS } from './perks';
+
 export const formatVnd = (v: number) => Math.round(v).toLocaleString('vi-VN') + 'đ';
 
 interface QuestDef { id: string; kind: string; title: string; desc: string; target: number; rewardVnd: number }
@@ -23,8 +25,8 @@ const POOL: QuestDef[] = [
 ];
 const PER_NIGHT = 2;
 
-/** Chỉ tiêu một đêm: 800.000đ ở cấp 1, mỗi cấp thêm 200.000đ, tối đa 4 triệu. */
-export const quotaFor = (level: number) => Math.min(4000000, 800000 + (level - 1) * 200000);
+/** Chỉ tiêu một đêm: 800.000đ ở cấp 1, mỗi cấp thêm 200.000đ, tối đa 4 triệu; nhân thêm hệ số của mức khó. */
+export const quotaFor = (level: number, mult = 1) => Math.round(Math.min(4000000, 800000 + (level - 1) * 200000) * mult / 10000) * 10000;
 export const isNight = (h: number) => h >= 18 || h < 6;
 export interface DawnReport { n: number; ok: boolean; delivered: number; quota: number; added: number; misses: number; debt: number; held: number; penalty: boolean }
 
@@ -51,6 +53,20 @@ export class Progression {
 
   constructor(private store: SaveStore) { this.refreshQuests(); }
   public get state(): SaveData { return this.store.data; }
+
+  public get difficulty(): Difficulty { return difficultyOf(this.state); }
+  public get fx(): PerkFx { return perkFx(this.state.perks); }
+  /** Giỏ còn cá thì chưa đổi được, kẻo câu ở mức dễ rồi bán giá mức khó. Đang giữa đêm thì chỉ tiêu chỉ có thể tăng. */
+  public setDifficulty(d: number): boolean {
+    const s = this.state; if (s.basket.length || s.penalty || d === s.settings.difficulty) return false;
+    s.settings.difficulty = d; if (s.night.active) s.night.quota = Math.max(s.night.quota, quotaFor(s.level, this.difficulty.quota));
+    this.store.touch(); return true;
+  }
+  public buyPerk(id: string): boolean {
+    const s = this.state, q = PERKS.find(k => k.id === id), t = s.perks[id] ?? 0;
+    if (!q || t >= q.max || s.level < perkLevel(t) || s.cashVnd < perkPrice(t)) return false;
+    s.cashVnd -= perkPrice(t); s.perks[id] = t + 1; this.store.touch(); return true;
+  }
 
   /** Hai việc phụ cho mỗi đêm trong game. */
   public refreshQuests(): boolean {
@@ -113,7 +129,7 @@ export class Progression {
     this.store.touch();
     return v;
   }
-  public get fine() { return this.state.settings.relaxed ? 0 : Math.min(this.state.cashVnd, Math.max(300000, Math.min(2000000, Math.round(this.state.cashVnd * 0.1 / 1000) * 1000))); }
+  public get fine() { return this.state.settings.relaxed ? 0 : Math.min(this.state.cashVnd, Math.round(Math.max(300000, Math.min(2000000, this.state.cashVnd * 0.1)) * this.fx.fine / 1000) * 1000); }
   /** Bị bắt: mất giỏ cá và nộp phạt 10% tiền mặt (300 nghìn tới 2 triệu). Xin tha thì khỏi nộp. */
   public caught(pay = true): { fine: number; lost: number } {
     const fine = pay ? this.fine : 0, lost = this.state.basket.length;
@@ -143,7 +159,7 @@ export class Progression {
 
   // ───── Chỉ tiêu mỗi đêm ─────
   public startNight() {
-    const s = this.state; s.night.n++; s.night.active = true; s.night.begged = false; s.night.quota = quotaFor(s.level);
+    const s = this.state; s.night.n++; s.night.active = true; s.night.begged = false; s.night.quota = quotaFor(s.level, this.difficulty.quota);
     this.refreshQuests(); this.store.touch();
   }
   /** Trời sáng: đủ thì sạch, thiếu thì phần thiếu cộng 20% vào nợ. Hai đêm liền bị giữ cần, ba đêm liền vào màn phạt. */

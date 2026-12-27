@@ -207,6 +207,10 @@ export function buildZones(h: ZoneHost): Layout {
     };
     out.routes = [];
     for (const z of zones) loop(z, 24, 62);
+    // Tuyến nối hai khu cạnh nhau, để quãng giữa cũng có người qua lại
+    const mid = (a: Zone, b: Zone, u: number) => snap(a.x + (b.x - a.x) * u, a.z + (b.z - a.z) * u, 24);
+    const along = zones.slice().sort((a, b) => a.x - b.x);
+    for (let i = 0; i + 1 < along.length; i++) { const pts: P2[] = []; for (const u of [0.15, 0.5, 0.85]) { const p = mid(along[i], along[i + 1], u); if (p && !pts.some(q => Math.hypot(q.x - p.x, q.z - p.z) < 8)) pts.push(p); } if (pts.length > 1) out.routes.push(pts); }
     loop(zones[zones.length - 1], 8, 34);
   } };
   return out;

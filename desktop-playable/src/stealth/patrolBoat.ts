@@ -20,14 +20,14 @@ export class PatrolBoat {
   constructor(private world: WorldSceneBuilder, private report: (p: THREE.Vector3, first: boolean) => void, private say: (m: string) => void, private grab: () => void) {
     this.hull = world.buildProp(caNo); this.group.add(this.hull, this.beam); this.group.visible = false;
   }
-  public reset(heat: number) {
+  public reset(heat: number, always = false) {
     const W = this.world, S = W.spawnPoint, e = W.extent, n = W.waterNav; this.active = false; this.group.visible = false; this.expose01 = 0; this.light.power = 0; this.loop = []; this.path = []; this.speed = 0;
     if (W.biomeId === 'AlpineMountainStream') return;
     const near: P2[] = [], far: P2[] = [];
     for (let i = 0; i <= 8; i++) { const x = e.minX + 20 + ((e.maxX - e.minX - 40) * i) / 8; let z = S.z; while (z < e.maxZ && !n.isOpen(x, z)) z += 3; if (z >= e.maxZ - 8) continue; if (n.isOpen(x, z + 18)) near.push({ x, z: z + 14 }); if (n.isOpen(x, z + 52)) far.push({ x, z: z + 48 }); }
     this.loop = [...near, ...far.reverse()];
     if (this.loop.length < 3) { this.loop = []; return; }
-    this.wait = heat >= 1 ? 25 : Infinity;
+    this.wait = heat >= 1 || always ? 25 : Infinity;
   }
   public get usable() { return this.loop.length > 0; }
   /** Gọi ra: từ đầu xa nhất của vòng tuần, để người chơi còn kịp nghe tiếng máy. */
