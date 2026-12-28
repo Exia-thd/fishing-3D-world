@@ -58,7 +58,10 @@ const BIOME_LEVEL: Record<string, number> = {
   SEAsiaMekong: 1, UrbanHarbor: 1, EuropeanCarpRiver: 2, NorthAmericaTemperate: 2, TropicalCoralReef: 3, MangroveEstuary: 3,
   AlpineMountainStream: 4, SurfAndRock: 5, NordicFjord: 6, AmazonCongo: 7, ArcticIceTundra: 8, OffshorePelagic: 9
 };
+/** Bản đồ rượt đuổi dựng riêng: mở sẵn từ đầu. */
+export const OPEN_MAPS = ['MAP_101', 'MAP_102', 'MAP_103'];
 export function requiredLevel(map: MapManifestRecord, all: MapManifestRecord[]): number {
+  if (OPEN_MAPS.includes(map.mapId)) return 1;
   const idx = all.filter(m => m.biomeId === map.biomeId).findIndex(m => m.mapId === map.mapId);
   return (BIOME_LEVEL[map.biomeId] ?? 1) + Math.floor(Math.max(0, idx) / 2);
 }

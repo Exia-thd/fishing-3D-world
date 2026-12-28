@@ -6,7 +6,7 @@ import { open } from './lib.mjs';
 const { b, g, errors } = await open(), list = (process.argv[2] ?? 'SEAsiaMekong').split(','), N = +(process.argv[3] ?? 12), hour = +(process.argv[4] ?? 21); let bad = 0;
 for (const bio of list) {
   const r = await g.evaluate(async (bio, N, hour, diff, full) => {
-    const G = __g, S = G.guards, A = G.angler, W = G.world, V = G.THREE.Vector3; G.prog.state.settings.relaxed = true; G.prog.state.penalty = ''; G.prog.state.settings.difficulty = diff; if (full) G.prog.state.perks = { chay: 5, ben: 5, em: 5, ao: 5, phoi: 5, balo: 5, tay: 5, tai: 3, mieng: 5 }; G.eco.timeOfDay = hour; await G.loadMap(G.maps.find(m => m.biomeId === bio)); G.menus.show('pause');
+    const G = __g, S = G.guards, A = G.angler, W = G.world, V = G.THREE.Vector3; G.prog.state.settings.relaxed = true; G.prog.state.penalty = ''; G.prog.state.settings.difficulty = diff; if (full) G.prog.state.perks = { chay: 5, ben: 5, em: 5, ao: 5, phoi: 5, balo: 5, tay: 5, tai: 3, mieng: 5 }; G.eco.timeOfDay = hour; await G.loadMap(G.maps.find(m => m.biomeId === bio || m.mapId === bio)); G.menus.show('pause');
     const dt = 1 / 30, out = {}, w0 = performance.now(), ft = G.fishSys.tick, wt = W.tick; G.fishSys.tick = () => {}; let k9 = 0; W.tick = (...a) => { if (k9++ % 15 === 0) wt.apply(W, a); }; let caught = 0, esc = 0, last = 0; const oc = S.onPlayerCaught, oe = S.onPlayerEscaped; S.onPlayerCaught = () => { caught++; }; S.onPlayerEscaped = s => { esc++; last = s; };
     let stuckMax = 0, cheat = 0, skip = 0;
     for (const [ki, kind] of ['thẳng', 'núp'].entries()) { const until = w0 + 17000 * (ki + 1);

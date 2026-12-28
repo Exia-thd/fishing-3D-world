@@ -26,7 +26,7 @@ describe('mức khó và nâng cấp', () => {
     p.state.cashVnd = 1e9; expect(p.buyPerk('chay')).toBe(false); p.state.level = 20;
     for (const q of PERKS) { for (let i = 0; i < 9; i++) p.buyPerk(q.id); expect(p.state.perks[q.id]).toBe(q.max); }
     expect(p.buyPerk('khong-co')).toBe(false); expect(p.fx.mash).toBe(4); expect(p.fx.load).toBeGreaterThan(0); expect(p.fx.fine).toBeGreaterThan(0);
-    expect(Object.values(perkFx({})).every(Number.isFinite)).toBe(true);
+    expect(Object.entries(perkFx({})).every(([k, v]) => k === 'trait' || Number.isFinite(v))).toBe(true);
   });
   it('file lưu cũ hoặc hỏng: mức Vừa, chưa nâng gì', () => {
     const o = JSON.parse(JSON.stringify(freshSave())); delete o.perks; delete o.settings.difficulty; const a = parseSave(JSON.stringify(o)); expect(a.settings.difficulty).toBe(1); expect(a.perks).toEqual({});

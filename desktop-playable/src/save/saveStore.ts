@@ -31,6 +31,9 @@ export interface SaveData {
   upgrades: { rod: number[]; reel: number[]; line: number[] };
   /** Bậc từng món nâng cấp nhân vật. */
   perks: Record<string, number>;
+  /** Nhân vật đã mở khoá, và các con số đếm dùng để mở khoá. */
+  unlocked: string[];
+  stats: Record<string, number>;
   ownedLures: string[];
   slotLure: string[];
   lastMapId: string;
@@ -61,7 +64,7 @@ export function freshSave(): SaveData {
   return {
     version: 2, cashVnd: 1500000, xp: 0, level: 1, totalCaught: 0, visitedMaps: ['MAP_001'], questDay: '', quests: [],
     records: {}, basket: [], upgrades: { rod: [0, 0, 0, 0], reel: [0, 0, 0, 0], line: [0, 0, 0, 0] },
-    perks: {}, ownedLures: [], slotLure: ['', '', '', ''], lastMapId: 'MAP_001', coach: {}, lossStreak: 0,
+    perks: {}, unlocked: [], stats: {}, ownedLures: [], slotLure: ['', '', '', ''], lastMapId: 'MAP_001', coach: {}, lossStreak: 0,
     clock: 16.5, night: { n: 0, active: false, delivered: 0, quota: 800000, begged: false }, debt: 0, misses: 0, heldSlot: -1, penalty: '', heat: {}, stash: {}, hunted: '',
     settings: { relaxed: false, difficulty: 1, character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8, hintsAlways: false, quickKeys: true, juice: true, quality: 'high' }
   };
@@ -91,6 +94,8 @@ export function parseSave(raw: string | null): SaveData {
     basket: Array.isArray(p.basket) ? p.basket : [],
     upgrades: { rod: four(p.upgrades?.rod), reel: four(p.upgrades?.reel), line: four(p.upgrades?.line) },
     perks: Object.fromEntries(PERKS.map(q => [q.id, Math.max(0, Math.min(q.max, Math.floor(num(obj(p.perks)[q.id], 0))))] as const).filter(([, v]) => v > 0)),
+    unlocked: Array.isArray(p.unlocked) ? p.unlocked.filter(x => typeof x === 'string') : [],
+    stats: Object.fromEntries(Object.entries(obj(p.stats)).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v > 0)) as Record<string, number>,
     ownedLures: Array.isArray(p.ownedLures) ? p.ownedLures : [],
     slotLure: Array.isArray(p.slotLure) && p.slotLure.length === 4 ? p.slotLure : base.slotLure,
     lastMapId: typeof p.lastMapId === 'string' ? p.lastMapId : base.lastMapId,

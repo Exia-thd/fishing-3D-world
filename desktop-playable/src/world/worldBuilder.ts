@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { MapManifestRecord } from '../data/dataLoader';
 import type { RealisticAssetManager } from '../assets/assetManager';
 import { Atmosphere, SkyMood } from './atmosphere';
+import type { WeatherLook } from './atmosphere';
 import { analyticHeight, buildTerrain, extentOf, fbm, GroundSet, HeightField, noise2 } from './terrain';
 import type { Extent, TerrainSet } from './terrain';
 import { NavGrid } from '../stealth/navGrid';
@@ -12,6 +13,8 @@ import { NO_REFLECT_LAYER, REFLECT_ONLY_LAYER, Water, waveAt } from './water';
 import { TRAITS } from './mapTraits';
 import type { MapTrait, Region, Stage } from './mapTraits';
 import { nhaPho, nui } from './landmarks';
+import { buildVillage, buildYards } from './chase';
+import type { ChaseHost } from './chase';
 import { foliageMaterial, grassTuft, makeRng, makeTree, Placement, PlantDef, Rng, scatter, TreeKind, windUniform } from './plants';
 import { beCa, cargoShip, cauDan, container, duThuyen, denDuong, gheMay, haiDang, karstGeometry, Kit, leu, MatSet, nhaGo, nhaSan, pier, thuyenBuom, xuongBaLa } from './kit';
 
@@ -87,6 +90,10 @@ export class WorldSceneBuilder {
   private lods: { m: THREE.Object3D; x: number; z: number; r: number; min: number; max: number }[] = [];
   private lodT = 0;
   private reserve: [number, number, number][] = [];
+  /** Mái che [x, z, nửa rộng, nửa dài], nền đường, điểm có vách mảnh, trục cửa thông, ô lưới có hàng rào. */
+  private roofs: [number, number, number, number][] = []; private roads = new Set<string>(); private thin: [number, number][] = []; private passes: [number, number][] = []; private fences = new Set<number>();
+  /** Các điểm dọc hàng rào, tường: để vẽ lên bản đồ giấy. */
+  public get fenceMarks(): readonly [number, number][] { return this.thin; }
   public spawnPoint = new THREE.Vector3(0, 1.5, -5.5);
   public walkBounds = { minX: -60, maxX: 60, minZ: -38, maxZ: 40 };
   public look: BiomeLook = LOOK.SEAsiaMekong;
@@ -238,7 +245,7 @@ export class WorldSceneBuilder {
     return max;
   }
   /** Có tán cây lớn che trên đầu: drone không nhìn xuống được. */
-  public canopyAt(x: number, z: number): boolean { for (const o of this.obHash.at(x, z)) if (o.tree && Math.hypot(x - o.x, z - o.z) < 2.4) return true; return false; }
+  public canopyAt(x: number, z: number): boolean { for (const [a, b, hw, hd] of this.roofs) if (Math.abs(x - a) < hw && Math.abs(z - b) < hd) return true; for (const o of this.obHash.at(x, z)) if (o.tree && Math.hypot(x - o.x, z - o.z) < 2.4) return true; return false; }
   public waveHeight(x: number, z: number) { return waveAt(x, z, this.water.time, this.water.amp); }
   public surfaceNameAt(x: number, z: number): string {
     if (this.platformAt(x, z) > this.field.sample(x, z)) return this.biomeId === 'ArcticIceTundra' ? 'Mặt băng' : this.biomeId === 'UrbanHarbor' ? 'Bê tông' : 'Sàn gỗ / đá';
@@ -270,13 +277,13 @@ export class WorldSceneBuilder {
     }
   }
 
-  public tick(dt: number, elapsed: number, wind: number, current: THREE.Vector2, polarized: boolean, env: { timeOfDay: number; sunElevationDeg: number; cloudCover01: number }, focus: THREE.Vector3) {
+  public tick(dt: number, elapsed: number, wind: number, current: THREE.Vector2, polarized: boolean, env: { timeOfDay: number; sunElevationDeg: number; cloudCover01: number; wx?: WeatherLook }, focus: THREE.Vector3) {
     this.time = elapsed;
     if ((this.lodT -= dt) <= 0) { this.lodT = 0.2; this.updateLod(focus.x, focus.z); }
     const open = this.biomeId === 'OffshorePelagic' || this.biomeId === 'SurfAndRock';
     const amp = this.biomeId === 'ArcticIceTundra' ? 0.02 : THREE.MathUtils.clamp((open ? 0.11 : 0.022) + wind * (open ? 0.016 : 0.0075), 0.02, 0.34);
     this.water.update(elapsed, amp, current, polarized, dt, focus);
-    this.atmosphere.update(elapsed, env.timeOfDay, env.sunElevationDeg, env.cloudCover01, focus);
+    this.atmosphere.update(elapsed, env.timeOfDay, env.sunElevationDeg, env.cloudCover01, focus, env.wx);
     windUniform.value.set(elapsed, 0.35 + wind * 0.13);
     const n = this.atmosphere.night01;
     this.glow.emissiveIntensity = n * 2.6;
@@ -313,7 +320,7 @@ export class WorldSceneBuilder {
     this.worldGroup.clear(); this.stillCount = 0;
     this.terrain?.dispose(); this.terrain = null;
     this.assets.releaseGpu();
-    this.obHash.clear(); this.platHash.clear(); this.lods = []; this.reserve = []; this.layout = EMPTY_LAYOUT;
+    this.roads.clear(); this.obHash.clear(); this.platHash.clear(); this.lods = []; this.reserve = []; this.layout = EMPTY_LAYOUT;
     this.grid = null; this.gridDone = 0;
     this.platforms = []; this.obstacles = []; this.submergedSnags = []; this.floats = []; this.lampPower = []; this.clears = []; this.beam = null; this.aurora = null;
   }
@@ -361,20 +368,25 @@ export class WorldSceneBuilder {
     this.buildLandmarks(rng, map);
     this.isleTrees(rng);
     trait.marks?.(this.stage(rng));
+    this.roofs = []; this.thin = []; this.passes = []; this.fences.clear();
+    const chase = this.chaseHost(rng); let garden: { x: number; z: number }[] = [];
+    if (trait.chase === 'village') garden = buildVillage(chase);
     if (trait.beam) this.addBeam(trait.beam[0] * this.side, trait.beam[1], trait.beam[2]);
     this.spawnPoint.y = this.sampleSurfaceWithRocks(this.spawnPoint.x, this.spawnPoint.z);
     this.grid = new SolidGrid(this.extent, (x, z) => this.sampleSurfaceWithRocks(x, z)); this.solidify();
     this.layout = buildZones({
       biome: this.biomeId, seed: this.seed, side: this.side, look, rng, extent: this.extent, spawn: this.spawnPoint, isles: this.isles, mats: this.mats, bare: !!trait.bare, port: trait.port,
-      surface: (x, z) => this.sampleSurfaceWithRocks(x, z), ground: (x, z) => this.y(x, z), blocked: (x, z, y) => this.blocked(x, z, y),
+      surface: (x, z) => this.sampleSurfaceWithRocks(x, z), ground: (x, z) => this.y(x, z), blocked: (x, z, y) => this.blocked(x, z, y), paved: (x, z) => this.canopyAt(x, z) || this.roads.has(`${Math.floor(x)},${Math.floor(z)}`),
       finish: (k, x, y, z, ry, float) => this.finish(k, x, y, z, ry, float), solid: (x, z, r, y0, y1, soft) => this.solid(x, z, r, y0, y1, soft), plat: (x, z, w, d, y, ry) => this.plat(x, z, w, d, y, ry),
       wall: (x, z, w, d, ry, y0, y1) => this.wall(x, z, w, d, ry, y0, y1), keep: (x, z, r) => { this.reserve.push([x, z, r]); }, tufts: items => this.tufts(items), snag: (x, y, z) => { this.submergedSnags.push(new THREE.Vector3(x, y, z)); }
     });
+    if (garden.length) this.gardenTrees(garden, rng);
+    buildYards(chase, trait.chase);
     this.placeRocks(rng);
     this.placeSnags(rng);
     this.solidify();
     this.placePlants(rng);
-    this.nav = this.makeNav(this.layout.small ? 0.25 : 2.5); // lối đi bên hông tàu chỉ rộng nửa mét
+    this.nav = this.makeNav(this.layout.small ? 0.25 : 2.5); this.seal(); // lối đi bên hông tàu chỉ rộng nửa mét
     this.waterNav = new NavGrid(this.extent, 5, (x, z) => this.y(x, z) < -1.1 && this.platformAt(x, z) < -1 && !this.blocked(x, z, -0.6));
     this.layout.settle(this.nav, this.spawnPoint);
     this.updateLod(this.spawnPoint.x, this.spawnPoint.z);
@@ -387,6 +399,29 @@ export class WorldSceneBuilder {
     return true;
   }
 
+  private chaseHost(rng: Rng): ChaseHost {
+    return {
+      biome: this.biomeId, rng, extent: this.extent, mats: this.mats, navCell: 2.5, ground: (x, z) => this.y(x, z), free: (x, z, pad) => this.open(x, z, pad) && Math.hypot(x - this.spawnPoint.x, z - this.spawnPoint.z) > 14,
+      finish: (k, x, y, z, ry) => { const g = this.finish(k, x, y, z, ry); g.traverse(o => o.layers.set(NO_REFLECT_LAYER)); return g; }, solid: (x, z, r, y0, y1, soft) => this.solid(x, z, r, y0, y1, soft), wall: (x, z, w, d, ry, y0, y1) => this.wall(x, z, w, d, ry, y0, y1),
+      plat: (x, z, w, d, y, ry) => { this.plat(x, z, w, d, y, ry); for (let i = Math.floor(x - w / 2); i <= x + w / 2; i++) for (let j = Math.floor(z - d / 2); j <= z + d / 2; j++) this.roads.add(`${i},${j}`); },
+      keep: (x, z, r) => { this.reserve.push([x, z, r]); }, shut: (x, z) => { this.thin.push([x, z]); }, pass: (x, z) => { this.passes.push([x, z]); }, roof: (x, z, hw, hd) => { this.roofs.push([x, z, hw, hd]); }, lamp: (x, y, z, p) => this.lamp(x, y, z, p)
+    };
+  }
+  private gardenTrees(at: { x: number; z: number }[], rng: Rng) {
+    const by: Partial<Record<TreeKind, Placement[]>> = {};
+    for (const p of at) { if (!this.open(p.x, p.z, 0.4)) continue; const k: TreeKind = rng() < 0.45 ? 'banana' : rng() < 0.5 ? 'palm' : 'broad'; (by[k] ??= []).push({ x: p.x, y: this.y(p.x, p.z) - 0.05, z: p.z, s: 0.7 + rng() * 0.35, r: rng() * 6.28 }); }
+    for (const [k, l] of Object.entries(by)) this.trees(k as TreeKind, l!, 2, true);
+  }
+  /** Đóng những ô bị hàng rào, vách mảnh cắt ngang; mở trục nhà thông hai đầu. */
+  private seal() {
+    const n = this.nav; for (const [x, z] of this.thin) { const k = n.idx(x, z); if (k >= 0) { n.open[k] = 0; this.fences.add(k); } }
+    for (const [x, z] of this.passes) { const k = n.idx(x, z), y = this.sampleSurfaceWithRocks(x, z); if (k >= 0 && !this.blocked(x, z, y)) { n.open[k] = 1; this.fences.delete(k); } }
+  }
+  /** Giữa hai điểm có hàng rào, vách mảnh chắn: người gác phải đi vòng. */
+  public fenced(ax: number, az: number, bx: number, bz: number): boolean {
+    if (!this.fences.size) return false; const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.8);
+    for (let i = 0; i <= n; i++) if (this.fences.has(this.nav.idx(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n))) return true; return false;
+  }
   private makeNav(cell: number) {
     const b = this.walkBounds;
     return new NavGrid(this.extent, cell, (x, z) => {
@@ -869,7 +904,7 @@ export class WorldSceneBuilder {
     const L = this.look;
     const wide = this.extent.maxX > 100, total = Math.round(L.rocks * (wide ? 2.2 : 1));
     for (let i = 0, n = 0; i < total * 6 && n < total; i++) {
-      const home = n < L.rocks || !wide, x = (rng() - 0.5) * (home ? 100 : this.extent.maxX * 1.9), z = home ? -24 + rng() * 34 : -60 + rng() * 68, y = this.y(x, z);
+      const home = n < L.rocks || !wide, x = (rng() - 0.5) * (home ? 100 : this.extent.maxX * 1.9), z = home ? -24 + rng() * 34 : (this.extent.minZ + 30) + rng() * (-22 - this.extent.minZ), y = this.y(x, z);
       if (y < -0.9 || !this.open(x, z, 1.6)) continue;
       const H = 0.7 + rng() * rng() * 2.4, r = this.prop(L.rockKeys[i % L.rockKeys.length], H, x, y - H * 0.14, z, rng() * 6.28);
       if (!r) continue;
@@ -916,7 +951,7 @@ export class WorldSceneBuilder {
   private placePlants(rng: Rng) {
     const L = this.look, total = L.trees.reduce((a, t) => a + t[1], 0), by = new Map<TreeKind, Placement[]>();
     const put = (k: TreeKind, p: Placement) => { (by.get(k) ?? by.set(k, []).get(k)!).push(p); };
-    const E = this.extent, W = E.maxX - E.minX, span = W > 160 ? W / 150 : 1, many = Math.round(L.treeCount * Math.min(4.6, 0.6 + span)), grid = new Map<string, Placement[]>();
+    const E = this.extent, W = E.maxX - E.minX, span = W > 160 ? W / 150 : 1, deep = Math.min(1.5, Math.max(1, -E.minZ / 125)), many = Math.round(L.treeCount * Math.min(4.6, 0.6 + span) * deep), grid = new Map<string, Placement[]>();
     const crowd = (x: number, z: number) => { const i = Math.floor(x / 4), j = Math.floor(z / 4); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (grid.get(`${i + a},${j + b}`)?.some(p => Math.hypot(p.x - x, p.z - z) < 1.9)) return true; return false; };
     for (let i = 0, n = 0; i < many * 9 && n < many; i++) {
       const home = n < L.treeCount * 0.6, x = home ? (rng() - 0.5) * 110 : E.minX + rng() * W, z = home ? -3 - Math.pow(rng(), 0.8) * 44 : this.biomeId === 'AlpineMountainStream' ? E.minZ + rng() * (E.maxZ - E.minZ) : -3 + rng() * (E.minZ + 3), y = this.y(x, z);
@@ -943,9 +978,9 @@ export class WorldSceneBuilder {
     for (const [k, list] of farBy) this.trees(k, list.slice(0, 760), 2, false);
 
     const B: Placement[] = [];
-    const nb = Math.round(L.bushes * Math.min(4, 0.5 + span * 0.9));
+    const nb = Math.round(L.bushes * Math.min(4, 0.5 + span * 0.9) * deep);
     for (let i = 0; i < nb * 5 && B.length < nb; i++) {
-      const home = B.length < L.bushes * 0.7, x = home ? (rng() - 0.5) * 92 : E.minX + rng() * W, z = -1 - rng() * (home ? 26 : 70), y = this.y(x, z);
+      const home = B.length < L.bushes * 0.7, x = home ? (rng() - 0.5) * 92 : E.minX + rng() * W, z = -1 - rng() * (home ? 26 : -E.minZ - 24), y = this.y(x, z);
       if (y < 0.25 || y > 14 || !this.open(x, z, 0.4) || (Math.abs(x) < 4.5 && z > -11)) continue;
       const p = { x, y: y - 0.04, z, s: 0.8 + rng() * 0.6, r: rng() * 6.28 };
       B.push(p);
@@ -953,9 +988,9 @@ export class WorldSceneBuilder {
     this.bushesAt(B, true);
     if (L.grass) {
       // Cả dải bờ đều có cỏ, nhưng mỗi lúc chỉ hiện quanh người chơi.
-      const g: Placement[] = [], cx = this.spawnPoint.x, home = L.grass, all = Math.round(L.grass * Math.min(5.5, 1 + span * 1.05));
+      const g: Placement[] = [], cx = this.spawnPoint.x, home = L.grass, all = Math.round(L.grass * Math.min(5.5, 1 + span * 1.05) * deep);
       for (let i = 0; i < all * 3 && g.length < all; i++) {
-        const u = Math.pow(rng(), 0.75) * 46, a = rng() * 6.28, far = i > home * 1.6, x = far ? E.minX + rng() * W : cx + Math.cos(a) * u * 1.25, z = far ? 6 - rng() * 92 : this.spawnPoint.z + Math.sin(a) * u * 0.85 - 3, y = this.y(x, z);
+        const u = Math.pow(rng(), 0.75) * 46, a = rng() * 6.28, far = i > home * 1.6, x = far ? E.minX + rng() * W : cx + Math.cos(a) * u * 1.25, z = far ? 6 - rng() * (-E.minZ - 4) : this.spawnPoint.z + Math.sin(a) * u * 0.85 - 3, y = this.y(x, z);
         if (y < L.shoreTop * 0.55 || y > 16 || this.platformAt(x, z) > y || Math.abs(this.y(x + 1, z) - y) + Math.abs(this.y(x, z + 1) - y) > 0.9 || noise2(x * 0.3, z * 0.3) + noise2(x * 0.07, z * 0.07) < 0.62) continue;
         g.push({ x, y: y - 0.03, z, s: 0.65 + rng() * 0.75, r: rng() * 6.28 });
       }

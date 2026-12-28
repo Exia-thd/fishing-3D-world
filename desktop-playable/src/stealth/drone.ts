@@ -27,6 +27,8 @@ export class Drone {
     this.spot.renderOrder = 9; this.spot.frustumCulled = false;
     this.group.add(this.body, this.beam, this.spot); this.group.visible = false;
   }
+  /** Bị cắt điện: rơi thẳng xuống, lâu mới có chiếc khác. */
+  public knock(sec: number) { this.state = 'off'; this.group.visible = false; this.light.power = 0; this.expose01 = 0; this.wait = Math.max(this.wait, sec); }
   public get flying() { return this.state !== 'off'; }
   public reset(heat: number, k = 1) {
     this.pace = k;

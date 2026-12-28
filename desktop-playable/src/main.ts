@@ -8,7 +8,11 @@ import { singleFish } from './fish/fishMesh';
 import { WorldSceneBuilder } from './world/worldBuilder';
 import { NO_REFLECT_LAYER } from './world/water';
 import { PostPipeline } from './world/postProcess';
-import { CHARACTER_PRESETS, CharacterPresetId, NarakaAnglerController } from './character/anglerController';
+import { NarakaAnglerController } from './character/anglerController';
+import { characterOf, CHARACTERS, isCharacter } from './character/characters';
+import { unlockText } from './ui/people';
+import { WeatherFx } from './world/weatherFx';
+import { Footprints } from './world/footprints';
 import { LiveScopeSonar, SONAR_LABEL, SonarInput } from './sonar/liveScopeSonar';
 import { FishingAudioSynth } from './audio/soundSynth';
 import { RealisticAssetManager } from './assets/assetManager';
@@ -53,7 +57,7 @@ async function bootstrap() {
   const assets = new RealisticAssetManager(renderer);
   const audio = new FishingAudioSynth(), physics = new FishingPhysicsEngine(), eco = new EcoWeatherEngine(), sonar = new LiveScopeSonar();
   const world = new WorldSceneBuilder(scene, assets, renderer);
-  const post = new PostPipeline(renderer);
+  const post = new PostPipeline(renderer), sky = new WeatherFx(scene, world.sampleSurfaceWithRocks.bind(world)), prints = new Footprints(scene);
   await assets.ensureProps(['fishing_lure']);
   const fishSys = new TwoTierFishSystem(scene, species, eco, physics);
   const angler = new NarakaAnglerController(scene, camera, physics, world, assets);
@@ -61,19 +65,22 @@ async function bootstrap() {
   const trip = new Trip({
     world, angler, guards, prog, physics, eco, fish: fishSys, scene, mapId: () => current.mapId,
     toast: (m, k, sec) => hud.toast(m, k, sec), panel: p => showPanel(p),
-    sound: k => ({ coin: () => audio.playCoin(), grab: () => audio.playGrab(), free: () => audio.playFree(), throw: () => audio.playThrow(), land: () => audio.playSplash(0.5), pick: () => audio.playPick(), tug: () => audio.playTug(), fall: () => audio.playFall() })[k](),
+    sound: k => ({ coin: () => audio.playCoin(), grab: () => audio.playGrab(), free: () => audio.playFree(), throw: () => audio.playThrow(), land: () => audio.playSplash(0.5), pick: () => audio.playPick(), tug: () => audio.playTug(), fall: () => audio.playFall(), zap: () => audio.playZap(), hiss: () => audio.playHiss(), voice: () => audio.playVoice(), radio: () => audio.playRadio() })[k](),
     loadoutChanged: () => applyLoadouts(physics, prog.state), openMap: () => openMenu('maps'), reload: () => void travel(current)
   });
   fishSys.richAt = (x, z) => { let b = 0, d0 = 1e9; for (const q of world.layout.zones) { const d = Math.hypot(q.x - x, q.z - z); if (d < d0) { d0 = d; b = q.rich; } } return b; };
   applyLoadouts(physics, prog.state);
 
   hud.load('Đang gọi cần thủ dậy…', 25);
-  const setCharacter = async (id: string) => {
-    const c = CHARACTER_PRESETS.some(p => p.id === id) ? (id as CharacterPresetId) : 'angler_m';
+  /** `preview`: chỉ dựng hình cho coi, chưa phải của mình nên không lưu và không có kỹ năng. */
+  const setCharacter = async (id: string, preview = false) => {
+    const c = isCharacter(id) && (preview || prog.owns(id)) ? id : 'angler_m';
     await angler.setCharacter(c);
-    cfg.character = c;
-    prog.saveSettings();
+    if (preview && !prog.owns(c)) return;
+    const free = !!prog.fx.trait.freeExits; cfg.character = c; prog.saveSettings();
+    if (ready) { applyPerks(); if (free !== !!prog.fx.trait.freeExits) await guards.spawnForMap(heatNow()); }
   };
+  let ready = false;
   await setCharacter(cfg.character);
 
   const maxDpr = () => Math.min(window.devicePixelRatio, cfg.quality === 'ultra' ? 1.5 : cfg.quality === 'high' ? 1.25 : 1.0);
@@ -95,6 +102,7 @@ async function bootstrap() {
     world.water.reflections = cfg.reflections;
     world.atmosphere.setShadowQuality(cfg.quality);
     world.water.setQuality(cfg.quality);
+    sky.density = cfg.quality === 'ultra' ? 1 : cfg.quality === 'high' ? 0.8 : 0.45;
     post.setQuality(cfg.quality);
     audio.setVolume(cfg.volume);
     res = 1;
@@ -171,7 +179,11 @@ async function bootstrap() {
   hud.el('h-card').addEventListener('click', e => { const a = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null; if (a) finishCatch(a.dataset.act === 'keep'); });
 
   prog.onQuestCompleted = q => { audio.playCoin(); hud.toast(`Xong nhiệm vụ "${q.title}", thưởng ${formatVnd(q.rewardVnd)}`, 'good', 6); };
-  prog.onLevelUp = l => hud.toast(`Lên cấp ${l}! Có thể đã mở thêm bản đồ [M].`, 'good', 6);
+  prog.onLevelUp = l => hud.toast(`Lên cấp ${l}! Có thể đã mở thêm bản đồ [M], nhân vật [P].`, 'good', 6);
+  prog.onUnlock = c => { audio.playCoin(); hud.toast(`Mở khoá ${c.name}, ${c.job.toLowerCase()}! Kỹ năng: ${c.skill}. Bấm [P] để đổi người.`, 'good', 8); };
+  eco.onThunder = (d, near) => { audio.playThunder(d, near); if (near > 0.6) angler.shake(0.18); };
+  guards.tracks = () => { const n = prints.now(); return prints.trail.map(q => ({ x: q.x, z: q.z, age: n - q.t })); };
+  guards.onTracks = () => { if (coach.show('tracks')) hud.toast('Đất ướt in dấu chân, họ đang lần theo! Lội nước, đi trên sàn hoặc đi khom là đứt dấu.', 'warn', 6); };
   // ───── Đêm, chỉ tiêu và màn phạt ─────
   const queue: Panel[] = [];
   const showPanel = (p: Panel) => {
@@ -222,7 +234,7 @@ async function bootstrap() {
   };
   /** Chuyến trả nợ luôn chơi ở mức nóng nhất. */
   const heatNow = () => (prog.state.penalty === 'heist' ? 3 : prog.heatOf(current.mapId));
-  const applyPerks = () => { angler.fx = guards.fx = prog.fx; guards.tune = prog.difficulty; if (prog.fx.intel >= 1) trip.knowsWatched = true; };
+  const applyPerks = () => { angler.fx = guards.fx = prog.fx; guards.tune = prog.difficulty; angler.rain01 = eco.rain01; fishSys.biteMult = prog.fx.trait.bite ?? 1; fishSys.bigBonus = prog.fx.trait.big ?? 0; if (prog.fx.intel >= 1) trip.knowsWatched = true; };
   const difficultyChanged = () => { applyPerks(); void guards.spawnForMap(heatNow()).then(() => trip.begin(false)); };
   const loadMap = async (map: MapManifestRecord) => {
     loading = true;
@@ -241,7 +253,7 @@ async function bootstrap() {
     if (prog.state.hunted === map.mapId) { prog.setHunted(''); prog.addHeat(map.mapId, 1); hud.toast('Lần trước bỏ chạy giữa chừng, vùng này nóng thêm một nấc.', 'warn', 6); }
     applyPerks();
     await guards.spawnForMap(heatNow());
-    trip.begin(true);
+    trip.begin(true); prints.clear();
     guards.group.visible = true;
     prog.visitMap(map.mapId);
     step(1 / 60);
@@ -289,7 +301,7 @@ async function bootstrap() {
   canvas.addEventListener('click', () => { if (!locked && !loading && !hud.panelOpen) lock(); });
   window.addEventListener('blur', clearInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { clearInput(); store.flush(); } });
-  const TAB_KEYS: Record<string, Tab> = { KeyM: 'maps', KeyB: 'shop', Tab: 'shop', KeyN: 'skills', KeyF: 'log', KeyO: 'settings' };
+  const TAB_KEYS: Record<string, Tab> = { KeyM: 'maps', KeyB: 'shop', Tab: 'shop', KeyN: 'skills', KeyF: 'log', KeyO: 'settings', KeyP: 'people' };
   window.addEventListener('keydown', e => {
     if (['Tab', 'Space', 'AltLeft', 'AltRight'].includes(e.code)) e.preventDefault();
     if (e.repeat || title || loading) return;
@@ -353,6 +365,7 @@ async function bootstrap() {
   function step(dt: number) {
     elapsed += dt;
     eco.tick(dt, elapsed);
+    guards.air.sight = eco.sight; guards.air.hear = eco.hear; guards.air.rain = angler.rain01 = eco.rain01;
     const cur = eco.sampleCurrentXZ(physics.lurePos);
     physics.windWorld.copy(eco.windWorld);
     physics.currentXZ.copy(cur);
@@ -362,6 +375,7 @@ async function bootstrap() {
       if (!trip.canFish) { mouse.lmbDown = false; pressed.delete('KeyX'); }
       angler.tick(dt, keys, pressed, look, mouse, fishSys.hasHero ? fishSys.heroWeightKg : 0, eco.sunElevationDeg);
       audio.updateSteps(dt, Math.hypot(angler.root.position.x - prev.x, angler.root.position.z - prev.z) / dt, angler.isCrouching);
+      const at = angler.root.position; prints.tick(dt, at, angler.root.rotation.y, (eco.wet01 > 0.35 || world.biomeId === 'ArcticIceTundra') && !angler.isCrouching && !angler.hidden && !angler.skiff && at.y - world.sampleTerrainHeight(at.x, at.z) < 0.12 && world.biomeId !== 'UrbanHarbor', at.y < 0.03, world.biomeId === 'ArcticIceTundra');
       if (angler.frozen) guards.tickScuffle(dt, trip.senseOf(), angler.humanoid, angler.grip);
       else if (!shown) guards.tick(dt, trip.senseOf(), eco.lightIntensity01, world.atmosphere.night01, heatNow(), eco.windWorld.length());
       const pan = (p: THREE.Vector3) => { const dx = p.x - camera.position.x, dz = p.z - camera.position.z, d = Math.hypot(dx, dz) || 1; return (-Math.cos(angler.yaw) * dx + Math.sin(angler.yaw) * dz) / d; }, me = angler.root.position, dr = guards.drone, bo = guards.boat;
@@ -370,8 +384,9 @@ async function bootstrap() {
     } else {
       // Màn hình mở đầu: máy quay lượn chậm quanh nhân vật
       const p = angler.root.position, a = 0.55 + Math.sin(elapsed * 0.12) * 0.22;
+      angler.showGear(false);
       angler.humanoid?.play('idle', 1, 0.2);
-      angler.humanoid?.update(dt);
+      angler.humanoid?.update(dt); angler.root.rotation.y = Math.PI - a + 0.35; // quay mặt ra cho thấy đang chọn ai
       camera.position.set(p.x + Math.sin(a) * 3.4, p.y + 1.7, p.z - Math.cos(a) * 3.4);
       camera.position.y = Math.max(camera.position.y, world.sampleTerrainHeight(camera.position.x, camera.position.z) + 0.6);
       camera.lookAt(p.x + 0.9, p.y + 1.35, p.z + 3);
@@ -379,7 +394,8 @@ async function bootstrap() {
     pressed.clear();
     look.x = look.y = 0;
     mouse.lmbDown = mouse.lmbUp = mouse.rmbDown = false;
-    world.tick(dt, elapsed, eco.windWorld.length(), cur, angler.polarizedActive, { timeOfDay: eco.timeOfDay, sunElevationDeg: eco.sunElevationDeg, cloudCover01: eco.cloudCover01 }, angler.root.position);
+    world.tick(dt, elapsed, eco.windWorld.length(), cur, angler.polarizedActive, { timeOfDay: eco.timeOfDay, sunElevationDeg: eco.sunElevationDeg, cloudCover01: eco.cloudCover01, wx: { rain: eco.rain01, wet: eco.wet01, fog: eco.fog01, snow: eco.snow01, flash: eco.flash01 } }, angler.root.position);
+    sky.tick(dt, eco.rain01, eco.snow01, eco.windWorld, camera.position); audio.updateRain(eco.rain01);
     fishSys.tick(dt, elapsed, angler.root.position, angler.noiseRadiusM, angler.shadow01, world.sampleTerrainHeight);
 
     const fighting = !!physics.fight;
@@ -438,9 +454,10 @@ async function bootstrap() {
       if (hot || prog.state.basket.length) { const e = L.exits.map((q, i) => ({ q, bad: trip.knowsWatched && i === guards.watchedExit })).sort((a, b) => d(a.q) + (a.bad ? 200 : 0) - d(b.q) - (b.bad ? 200 : 0))[0]; if (e) list.push({ x: e.q.x, y: e.q.y + 2.2, z: e.q.z, text: `${e.q.name} ${d(e.q).toFixed(0)} m`, cls: e.bad ? 'bad' : 'exit' }); }
       if (hot) for (const q of L.hides.filter(q => d(q) < 60 && d(q) > 1.5).sort((a, b) => d(a) - d(b)).slice(0, 2)) list.push({ x: q.x, y: q.y + 1.9, z: q.z, text: `${HIDE_VI[q.kind]} ${d(q).toFixed(0)} m`, cls: 'hide' });
       if (!hot && prog.fx.intel >= 3) { const q = guards.guards.map(k => k.root.position).filter(k => d(k) < 45).sort((a, b) => d(a) - d(b))[0]; if (q) list.push({ x: q.x, y: q.y + 2.1, z: q.z, text: `người gác ${d(q).toFixed(0)} m`, cls: 'guard' }); }
+      if (trip.skill.revealT > 0) { for (const k of guards.guards.map(k => k.root.position).filter(k => d(k) < 80).sort((a, b) => d(a) - d(b)).slice(0, 5)) list.push({ x: k.x, y: k.y + 2.1, z: k.z, text: `gác ${d(k).toFixed(0)} m`, cls: 'guard' }); if (guards.drone.flying && d(guards.drone.pos) < 110) list.push({ x: guards.drone.pos.x, y: guards.drone.pos.y, z: guards.drone.pos.z, text: `drone ${d(guards.drone.pos).toFixed(0)} m`, cls: 'guard' }); }
     } else if (prog.state.penalty === 'labour') { const t = trip.trash.slice().sort((a, b) => d(a) - d(b))[0]; if (t) list.push({ x: t.x, y: t.m.position.y + 1.1, z: t.z, text: `rác ${d(t).toFixed(0)} m`, cls: 'exit' }); }
     const w = window.innerWidth, h = window.innerHeight;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 9; i++) {
       const q = list[i]; if (!q) { hud.mark(i, null); continue; }
       _p.set(q.x, q.y, q.z).project(camera); const back = _p.z > 1; let x = (back ? -_p.x : _p.x) * 0.5 + 0.5, y = -_p.y * 0.5 + 0.5; if (back) y = 0.86;
       if (back) x = x < 0.5 ? 0.07 : 0.93;
@@ -477,30 +494,34 @@ async function bootstrap() {
   }
 
   if (new URLSearchParams(location.search).has('debug')) {
-    Object.assign(window, { __g: { THREE, renderer, scene, camera, physics, eco, world, fishSys, angler, guards, trip, prog, store, sonar, watchClock, settleDawn, rest, penaltyPanel, maps, species, loadMap, travel, assets, keys, mouse, pressed, menus, hud, coach, audio, step, draw, finishCatch, fps: () => fps, res: () => res, ready: () => !loading } });
+    Object.assign(window, { __g: { THREE, renderer, scene, camera, physics, eco, world, fishSys, angler, guards, trip, prog, store, sonar, sky, prints, setCharacter, watchClock, settleDawn, rest, penaltyPanel, maps, species, loadMap, travel, assets, keys, mouse, pressed, menus, hud, coach, audio, step, draw, finishCatch, fps: () => fps, res: () => res, ready: () => !loading } });
   }
 
   eco.timeOfDay = prog.state.clock;
   hud.load(current.displayNameVI, 55);
-  await loadMap(current);
+  await loadMap(current); ready = true; prog.checkUnlocks();
   setTimeout(() => compileBoth(world.warmUp()), 300);
   sonar.render(sonarCtx, sonarInput()); // vẽ thử một lần khi màn che còn hiện, lần đầu trong lúc chơi khỏi khựng
   hud.load('Xong', 100);
 
   const t = document.createElement('div');
   t.id = 'title';
+  let pick = CHARACTERS.findIndex(c => c.id === angler.activeCharacterId), busy = false;
   const paint = () => {
+    const c = CHARACTERS[pick], own = prog.owns(c.id), n = CHARACTERS.filter(q => prog.owns(q.id)).length;
     t.innerHTML = `<h1>Câu Trộm Cá</h1><p>${current.displayNameVI}. Câu trộm, bỏ giỏ, chạy ra lối thoát mới bán được. Có người gác, có drone, và có một món nợ phải trả mỗi đêm.</p>
-      <div class="who">${CHARACTER_PRESETS.map(c => `<button data-c="${c.id}" class="${c.id === angler.activeCharacterId ? 'act' : ''}">${c.label}</button>`).join('')}</div>
+      <div class="cast ${own ? '' : 'locked'}"><button data-n="-1" aria-label="Người trước">‹</button><div><b>${c.name}</b><span>${c.job}</span><em>${c.active ? '<kbd>G</kbd>' : ''}${c.skill}: ${c.say}</em>${own ? '' : unlockText(c, prog)}</div><button data-n="1" aria-label="Người sau">›</button><small>${pick + 1}/${CHARACTERS.length} · đã mở ${n}</small></div>
       <div class="who diff">${DIFFICULTIES.map(q => `<button data-d="${q.id}" class="${q === prog.difficulty ? 'act' : ''}" title="${q.note}" ${q !== prog.difficulty && (prog.state.basket.length || prog.state.penalty) ? 'disabled' : ''}>${q.name}</button>`).join('')}</div>
-      <button id="btn-start-play">${prog.state.totalCaught ? 'Câu tiếp' : 'Bắt đầu câu'}</button>`;
+      <button id="btn-start-play">${own ? (prog.state.totalCaught ? 'Câu tiếp' : 'Bắt đầu câu') : `Chơi bằng ${characterOf(cfg.character).name}`}</button>`;
   };
   paint();
   t.addEventListener('click', async e => {
     const b = (e.target as HTMLElement).closest('button');
-    if (b?.dataset.c) { await setCharacter(b.dataset.c); paint(); }
-    else if (b?.dataset.d) { if (prog.setDifficulty(Number(b.dataset.d))) difficultyChanged(); paint(); }
-    else if (b?.id === 'btn-start-play') { title = false; t.remove(); angler.resetPosition(); lock(); if (prog.state.penalty === 'choose') penaltyPanel(); }
+    if (busy || !b) return;
+    if (b.dataset.n) { busy = true; pick = (pick + Number(b.dataset.n) + CHARACTERS.length) % CHARACTERS.length; paint(); await setCharacter(CHARACTERS[pick].id, true); busy = false; }
+    else if (b.dataset.buy) { if (prog.buyCharacter(b.dataset.buy)) { audio.unlock(); audio.playCoin(); await setCharacter(b.dataset.buy); } paint(); }
+    else if (b.dataset.d) { if (prog.setDifficulty(Number(b.dataset.d))) difficultyChanged(); paint(); }
+    else if (b.id === 'btn-start-play') { if (angler.activeCharacterId !== cfg.character) { busy = true; await setCharacter(cfg.character); busy = false; } title = false; angler.showGear(true); t.remove(); angler.resetPosition(); lock(); if (prog.state.penalty === 'choose') penaltyPanel(); }
   });
   hud.el('menu-root').after(t);
   hud.cover(false);

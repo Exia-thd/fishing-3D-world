@@ -6,6 +6,8 @@ import type { NarakaAnglerController } from '../character/anglerController';
 import type { PatrolGuardSystem } from '../stealth/patrolGuardSystem';
 import type { Panel, Trip } from '../heist/trip';
 import type { Coach } from './coach';
+import { SKY_VI } from '../ecosystem/skyPlan';
+import { characterOf } from '../character/characters';
 import { RHYTHM_VI } from '../physics/lureRhythm';
 import { CatchOutcome, formatVnd, Progression } from '../progress/progression';
 
@@ -35,7 +37,7 @@ const HTML = `
   <div class="edge" id="h-edge"></div>
   <div class="toast" id="hud-toast"></div>
   <div class="bark" id="h-bark"></div>
-  <div class="marks"><b id="h-m0"></b><b id="h-m1"></b><b id="h-m2"></b></div>
+  <div class="marks"><b id="h-m0"></b><b id="h-m1"></b><b id="h-m2"></b><b id="h-m3"></b><b id="h-m4"></b><b id="h-m5"></b><b id="h-m6"></b><b id="h-m7"></b><b id="h-m8"></b></div>
   <div class="hush" id="h-hush"><b>Có người đang lục! Giữ <kbd>Space</kbd> nín thở</b><i><u id="h-hush-b"></u></i></div>
   <div class="hush grab" id="h-mash"><b>Bị níu áo! Đập <kbd>E</kbd> liên tục</b><i><u id="h-mash-b"></u></i><i class="time"><u id="h-mash-t"></u></i></div>
   <div class="prompt" id="h-prompt"><span id="h-prompt-t"></span><i><u id="h-prompt-b"></u></i></div>
@@ -50,6 +52,7 @@ const HTML = `
     <div class="fight-tip" id="h-f-tip"></div>
   </div>
   <svg class="arc" id="h-arc" viewBox="0 0 200 40"><path d="M10 12 Q100 52 190 12" pathLength="100"/><path id="h-arc-v" d="M10 12 Q100 52 190 12" pathLength="100"/></svg>
+  <div class="skill" id="h-skill"><b id="h-skill-t"></b><i><u id="h-skill-b"></u></i></div>
   <div class="bl" id="h-body"><span id="h-pose"></span><i id="h-sta-w"><u id="h-sta"></u></i><i id="h-air-w" class="air"><u id="h-air"></u></i></div>
   <div class="bc"><div class="guide" id="action-guide"></div><div class="slots" id="h-slots"></div></div>
   <div class="quick" id="h-quick"></div>
@@ -143,7 +146,7 @@ export class Hud {
     const { eco, p, fish, angler, guards, prog } = s, st = prog.state;
     const hh = Math.floor(eco.timeOfDay), mm = Math.floor((eco.timeOfDay - hh) * 60);
     this.set('h-map', esc(s.map));
-    this.set('h-env', `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · nước ${eco.surfaceTempC.toFixed(0)}°C · gió ${eco.windWorld.length().toFixed(0)} m/s`);
+    this.set('h-env', `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${SKY_VI[eco.sky]} · nước ${eco.surfaceTempC.toFixed(0)}°C · gió ${eco.windWorld.length().toFixed(0)} m/s`);
     const all = this.coach.always, idle = p.phase === 'Idle' || p.phase === 'ChargingCast';
     const qs = s.map + st.quests.map(q => `${q.progress}${q.completed}`).join();
     if (qs !== this.questSeen) { this.questSeen = qs; this.questPeek = 9; }
@@ -177,6 +180,8 @@ export class Hud {
     this.on('h-slots', all || idle, 'show');
     this.on('h-tackle', all || idle || p.lastSpool.isDepletionWarning || p.lastSpool.isOverheating || p.abrasionWear01 > 0.15, 'show');
     this.set('h-pose', `${angler.hidden ? 'Đang nấp' : angler.diving ? 'Đang lặn' : angler.swimming ? 'Đang bơi' : angler.skiff ? 'Trên xuồng' : trip.inReeds ? 'Khuất trong bụi' : angler.exhausted ? 'Hết hơi' : angler.isCrouching ? 'Đang cúi' : angler.rodStashed ? 'Đã cất cần' : 'Đứng'}${angler.carryKg > 5 ? ` · vác ${angler.carryKg.toFixed(0)} kg` : ''} · tiếng động ${angler.noiseRadiusM.toFixed(0)} m`);
+    const sk = trip.skill, w = sk.who; this.on('h-skill', !!w.active && !angler.showingCatch && !angler.grip); this.on('h-skill', sk.cd <= 0, 'ready'); this.on('h-skill', sk.activeT > 0, 'run');
+    if (w.active) { this.set('h-skill-t', `<kbd>G</kbd>${w.skill}${sk.activeT > 0 ? ` · còn ${Math.ceil(sk.activeT)} giây` : sk.cd > 0 ? ` · hồi sau ${Math.ceil(sk.cd)} giây` : ''}`); this.bar('h-skill-b', sk.activeT > 0 ? sk.activeT / 12 : 1 - sk.cd / sk.cdMax); }
     this.on('h-sta-w', angler.stamina < 99);
     this.bar('h-sta', angler.stamina / 100);
 
@@ -215,9 +220,9 @@ export class Hud {
       else if (canFish && a.rodStashed) r.push(['X', 'Rút cần ra']);
       else if (canFish && !chase) r.push(['Chuột trái', 'Giữ rồi thả: ném'], ['1 – 4', 'Đổi bộ cần'], ['X', 'Cất cần']);
       if (sit) r.push(['W A D', 'Chèo, lái'], ['E', 'Xuống xuồng']);
-      else { if (!chase) r.push(['Shift', wet ? 'Chạy, tự thu dây' : 'Giữ: chạy']); r.push(['C', a.isCrouching ? 'Đứng dậy' : 'Cúi, đi êm'], ['R', 'Ném đá nhử']); if (sack) r.push(['Z', 'Quẳng bao cá']); }
+      else { if (!chase) r.push(['Shift', wet ? 'Chạy, tự thu dây' : 'Giữ: chạy']); r.push(['C', a.isCrouching ? 'Đứng dậy' : 'Cúi, đi êm'], ['R', 'Ném đá nhử']); const who = characterOf(a.activeCharacterId); if (who.active) r.push(['G', who.skill]); if (sack) r.push(['Z', 'Quẳng bao cá']); }
     }
-    return r.map(([k, t]) => `<div><kbd>${k}</kbd>${t}</div>`).join('') + (chase || p.fight ? '' : '<p><kbd>M</kbd>Bản đồ <kbd>B</kbd>Cửa hàng <kbd>N</kbd>Nâng cấp</p><p><kbd>F</kbd>Sổ cá <kbd>O</kbd>Cài đặt <kbd>H</kbd>Ẩn bảng</p>');
+    return r.map(([k, t]) => `<div><kbd>${k}</kbd>${t}</div>`).join('') + (chase || p.fight ? '' : '<p><kbd>M</kbd>Bản đồ <kbd>B</kbd>Cửa hàng <kbd>P</kbd>Nhân vật</p><p><kbd>N</kbd>Nâng cấp <kbd>F</kbd>Sổ cá <kbd>O</kbd>Cài đặt <kbd>H</kbd>Ẩn bảng</p>');
   }
 
   private guide(p: FishingPhysicsEngine, fish: TwoTierFishSystem, a: NarakaAnglerController, chase: boolean, sack: number) {

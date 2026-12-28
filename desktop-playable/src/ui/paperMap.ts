@@ -21,6 +21,7 @@ export function drawPaperMap(c: HTMLCanvasElement, W: WorldSceneBuilder, m: MapM
   g.fillStyle = 'rgba(60, 84, 48, .3)'; for (const o of W.obstacles) if (o.tree) { g.beginPath(); g.arc(X(o.x), Y(o.z), 2.4 * s, 0, 7); g.fill(); }
   g.lineWidth = 2; g.strokeStyle = 'rgba(80, 60, 34, .8)'; g.fillStyle = 'rgba(80, 60, 34, .8)';
   for (const p of W.platforms) { if (p.hw > 60) continue; g.save(); g.translate(X(p.x), Y(p.z)); g.rotate(-p.ry); g.fillRect(-p.hw * s, -p.hd * s, Math.max(2, p.hw * 2 * s), Math.max(2, p.hd * 2 * s)); g.restore(); }
+  g.fillStyle = 'rgba(96, 62, 34, .55)'; for (const [x, z] of W.fenceMarks) g.fillRect(X(x) - 0.8, Y(z) - 0.8, 1.6, 1.6);
   const dot = (x: number, z: number, r: number, col: string) => { g.fillStyle = col; g.beginPath(); g.arc(X(x), Y(z), r, 0, 7); g.fill(); g.strokeStyle = '#2a241a'; g.lineWidth = 1; g.stroke(); };
   for (const q of L.hides) { dot(q.x, q.z, q.roof ? 4.5 : 4, q.roof ? '#6d5a92' : '#6f8f45'); }
   L.stashes.forEach((q, i) => { g.fillStyle = m.stashed(i) ? '#c8601f' : '#8a6a44'; g.strokeStyle = '#2a241a'; const x = X(q.x), y = Y(q.z); g.beginPath(); g.moveTo(x, y - 7); g.lineTo(x + 6, y + 5); g.lineTo(x - 6, y + 5); g.closePath(); g.fill(); g.stroke(); });

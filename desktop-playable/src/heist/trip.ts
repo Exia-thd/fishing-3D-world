@@ -10,12 +10,13 @@ import type { EventKind, PlayerSense } from '../stealth/senses';
 import type { WorldSceneBuilder } from '../world/worldBuilder';
 import { baoCa, ExitSpot, HIDE_VI, HideSpot, racBo } from '../world/zones';
 import { xuongBaLa } from '../world/kit';
+import { SkillKit } from './skills';
 
 export interface PanelButton { label: string; act: () => void; dim?: boolean }
 export interface Panel { title: string; body: string; tone?: 'bad' | 'good' | 'plain'; buttons: PanelButton[] }
 export interface TripHost {
   world: WorldSceneBuilder; angler: NarakaAnglerController; guards: PatrolGuardSystem; prog: Progression; physics: FishingPhysicsEngine; eco: EcoWeatherEngine; fish: TwoTierFishSystem; scene: THREE.Scene;
-  mapId: () => string; toast: (m: string, k?: EventKind, sec?: number) => void; panel: (p: Panel) => void; sound: (k: 'coin' | 'grab' | 'free' | 'throw' | 'land' | 'pick' | 'tug' | 'fall') => void;
+  mapId: () => string; toast: (m: string, k?: EventKind, sec?: number) => void; panel: (p: Panel) => void; sound: (k: 'coin' | 'grab' | 'free' | 'throw' | 'land' | 'pick' | 'tug' | 'fall' | 'zap' | 'hiss' | 'voice' | 'radio') => void;
   loadoutChanged: () => void; openMap: () => void; reload: () => void;
 }
 export interface Prompt { text: string; hold01: number }
@@ -47,7 +48,12 @@ export class Trip {
   private rocks: Flying[] = [];
   private sense: PlayerSense | null = null;
 
+  /** Kỹ năng phím G của nhân vật. */
+  public skill: SkillKit;
+  private stillT = 0;
+
   constructor(private h: TripHost) {
+    this.skill = new SkillKit(h);
     h.scene.add(this.group);
     const { guards, angler, prog } = h;
     guards.onChaseStart = () => { this.spotted = true; prog.setHunted(h.mapId()); };
@@ -65,6 +71,7 @@ export class Trip {
   public begin(freshMap: boolean) {
     const { world: W, prog } = this.h;
     this.freed = 0; this.spotted = false; this.longest = 0; this.mash = null; this.heldT = 0; this.prompt = null; this.holdT = 0; this.knowsWatched = this.tipNext || prog.fx.intel >= 1; this.tipNext = false;
+    this.skill.reset(); this.stillT = 0;
     this.clearSack(); for (const r of this.rocks) this.h.scene.remove(r.m); this.rocks = [];
     this.h.angler.coldWater = W.biomeId === 'ArcticIceTundra' || W.biomeId === 'NordicFjord';
     if (freshMap) { for (const s of this.skiffs) this.discard(s.obj); this.skiffs = []; }
@@ -95,10 +102,13 @@ export class Trip {
     const { angler: a, physics, world } = this.h, p = a.root.position, v = a.velocity;
     return (this.sense = {
       pos: p, vel: v, crouching: a.isCrouching, rodStashed: a.rodStashed, fishing: !a.rodStashed && physics.phase !== 'Idle', noiseM: a.noiseRadiusM,
-      hidden: a.hidden, reeds: a.isCrouching && !a.hidden && !a.skiff ? this.reedsAt(p) : null, diving: a.diving, swimming: a.swimming, boating: !!a.skiff, canopy: !a.skiff && world.canopyAt(p.x, p.z), hush: a.hush || (a.isCrouching && Math.hypot(v.x, v.z) < 0.1 && this.holdingSpace)
+      hidden: a.hidden, reeds: a.isCrouching && !a.hidden && !a.skiff ? this.reedsAt(p) ?? (this.stillT > 0.8 && physics.phase === 'Idle' ? this.grass(p) : null) : null, diving: a.diving, swimming: a.swimming, boating: !!a.skiff, canopy: !a.skiff && world.canopyAt(p.x, p.z), hush: a.hush || (a.isCrouching && Math.hypot(v.x, v.z) < 0.1 && this.holdingSpace)
     });
   }
   private holdingSpace = false;
+  /** Bác làm vườn cúi yên: coi như có một bụi cỏ ngay tại chỗ. */
+  private grassSpot: HideSpot = { x: 0, z: 0, y: 0, r: 1.5, kind: 'reed', roof: false, ax: 0, az: 0 };
+  private grass(p: THREE.Vector3) { const g = this.grassSpot; g.x = g.ax = p.x; g.z = g.az = p.z; g.y = p.y; return g; }
   private losses = 0;
   /** Bị lộ đang ở trong bụi lau hay không, để giao diện nhắc. */
   public get inReeds() { return !!this.sense?.reeds; }
@@ -106,6 +116,8 @@ export class Trip {
   public tick(dt: number, keys: Set<string>, pressed: Set<string>) {
     const { angler: a, physics, guards, prog, world: W } = this.h, p = a.root.position;
     this.prompt = null; this.rockT -= dt; this.holdingSpace = keys.has('Space');
+    this.stillT = a.fx.trait.still && a.isCrouching && !a.swimming && Math.hypot(a.velocity.x, a.velocity.z) < 0.25 ? this.stillT + dt : 0;
+    this.skill.tick(dt, pressed, !this.mash && this.heldT <= 0 && physics.phase !== 'FishHooked' && prog.state.penalty !== 'labour');
     if (a.isCrouching && this.reedsAt(p) && guards.inspect) pressed.delete('Space'); // nín thở chứ không nhảy bật dậy
     a.carryKg = a.skiff ? 0 : prog.basketKg;
     for (const s of this.skiffs) if (a.skiff !== s) { s.obj.position.set(s.x, W.waveHeight(s.x, s.z) + 0.04, s.z); s.obj.rotation.set(0, s.ry, 0); }
@@ -128,7 +140,7 @@ export class Trip {
     const L = W.layout, exit = L.exits.find(e => dist(e, p.x, p.z) < (e.kind === 'boat' ? 3.6 : 2.8));
     if (exit) {
       if (guards.seenNow) { this.holdT = 0; this.prompt = { text: 'Họ đang nhìn thấy mình, chưa thoát được', hold01: 0 }; return; }
-      this.hold(dt, keys, EXIT_SEC, `${exit.name}: thoát${prog.state.basket.length ? ` và bán ${prog.state.basket.length} con` : ''}`, () => this.leave(exit)); return;
+      this.hold(dt, keys, EXIT_SEC * (a.fx.trait.exit ?? 1), `${exit.name}: thoát${prog.state.basket.length ? ` và bán ${prog.state.basket.length} con` : ''}`, () => this.leave(exit)); return;
     }
     if (a.skiff) { this.prompt = { text: '', hold01: 0 }; if (E) { ate(); a.leaveSkiff(); } return; }
     const hide = a.swimming ? undefined : L.hides.find(q => q.roof && dist(q, p.x, p.z) < q.r + 0.4 && Math.abs(p.y - q.y) < 1.8);
@@ -160,7 +172,7 @@ export class Trip {
     guards.dropSack(this.sackMesh.position); angler.boostT = 8; angler.stamina = Math.min(100, angler.stamina + 25); angler.exhausted = false; this.h.sound('throw');
     this.h.toast('Quẳng bao cá lại! Người đuổi gần nhất sẽ dừng để nhặt.', 'good');
   }
-  private clearSack() { if (this.sackMesh) this.discard(this.sackMesh); this.sackMesh = null; this.sackFish = []; }
+  public clearSack() { if (this.sackMesh) this.discard(this.sackMesh); this.sackMesh = null; this.sackFish = []; }
   private throwRock() {
     if (this.rockT > 0) return; this.rockT = 3;
     const a = this.h.angler, m = new THREE.Mesh(ROCK, ROCK_MAT), s = Math.sin(a.yaw), c = Math.cos(a.yaw), up = Math.max(3.5, 6.5 - a.pitch * 6);
@@ -194,7 +206,7 @@ export class Trip {
   private tickMash(dt: number, pressed: Set<string>) {
     if (pressed.delete('KeyE')) { this.mashN++; this.h.angler.yank(); this.h.sound('tug'); }
     this.mashT -= dt; this.mash = { left01: Math.max(0, this.mashT / 2.2), done01: Math.min(1, this.mashN / this.h.prog.fx.mash) };
-    if (this.mashN >= this.h.prog.fx.mash) { this.mash = null; this.breakFree(3.8, 5); this.h.toast('Giằng ra được rồi, chạy!' + (this.freed < this.h.prog.fx.frees ? '' : ' Lần sau họ giữ chặt hơn.'), 'good'); }
+    if (this.mashN >= this.h.prog.fx.mash) { this.mash = null; this.h.prog.count('freeGrip'); this.breakFree(3.8, 5); this.h.toast('Giằng ra được rồi, chạy!' + (this.freed < this.h.prog.fx.frees ? '' : ' Lần sau họ giữ chặt hơn.'), 'good'); }
     else if (this.mashT <= 0) { this.mash = null; const g = this.h.angler.grip; if (g) { g.phase = 'held'; g.t = 0; this.heldT = HELD_SEC; } else this.choose('guard'); }
   }
   private breakFree(stun: number, boost: number) {
@@ -206,7 +218,7 @@ export class Trip {
     if (heist) { this.h.panel({ title: 'Hỏng chuyến trả nợ', tone: 'bad', body: '<p>Bị bắt khi chưa mang cá ra. Còn một cách để sạch nợ: đi lao động công ích.</p>', buttons: [{ label: 'Đi lao động', act: () => this.heistLost() }] }); return; }
     b.push({ label: prog.fine ? `Nộp phạt ${formatVnd(prog.fine)}${n ? ` và mất ${n} con cá` : ''}` : n ? `Giao nộp ${n} con cá` : 'Chịu thua, về bến', act: () => { const o = prog.caught(true); this.home(); this.h.toast(`Đã nộp ${formatVnd(o.fine)}${o.lost ? `, mất ${o.lost} con cá` : ''}.`, 'alert', 6); } });
     if (n && by === 'guard') b.push({ label: 'Quẳng hết cá lại rồi vùng chạy (vùng này nóng thêm một nấc)', act: () => { prog.state.basket = []; prog.addHeat(this.h.mapId(), 1); this.breakFree(4, 8); this.h.toast('Vùng ra được! Họ vẫn còn đuổi, chạy tiếp đi.', 'warn'); } });
-    if (prog.canBeg && !prog.state.settings.relaxed) b.push({ label: `Xin tha: mất cá trong giỏ, khỏi nộp tiền (mỗi đêm một lần)`, act: () => { prog.caught(false); this.home(); this.h.toast('"Thôi về đi, lần sau tôi lập biên bản đó."', 'info', 6); } });
+    if (prog.canBeg && !prog.state.settings.relaxed) b.push({ label: `Xin tha: mất cá trong giỏ, khỏi nộp tiền ${prog.fx.trait.alwaysBeg ? '(có luật sư, lần nào cũng được)' : '(mỗi đêm một lần)'}`, act: () => { prog.caught(false); this.home(); this.h.toast('"Thôi về đi, lần sau tôi lập biên bản đó."', 'info', 6); } });
     this.h.panel({ title: by === 'boat' ? 'Ca nô áp sát, hết đường chạy' : 'Bị tóm rồi', tone: 'bad', body: `<p>${n ? `Trong giỏ có ${n} con, đáng ${formatVnd(prog.basketValue)}.` : 'May là giỏ đang trống.'}${this.stashedHere() ? ' Cá giấu trong hốc thì vẫn còn.' : ''}</p>`, buttons: b });
   }
   /** Gỡ vật tự dựng và trả bộ nhớ GPU của nó. */
@@ -227,7 +239,7 @@ export class Trip {
     this.losses = 0; guards.mercy = 1;
     if (hunted) prog.escaped();
     const D = prog.difficulty, mult = heat >= 3 ? 2 : 1, v = prog.sellBasket(mult * D.price * prog.fx.sell), s = prog.state;
-    if (this.spotted) prog.addHeat(map, 1);
+    if (this.spotted) prog.addHeat(map, 1); else if (n) prog.count('clean');
     const nh = prog.heatOf(map); this.longest = Math.max(this.longest, hunted ? guards.chaseT : 0);
     if (v) this.h.sound('coin');
     const spotted = this.spotted, long = this.longest; this.home();

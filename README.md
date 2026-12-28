@@ -1,12 +1,12 @@
 # Câu cá 3D
 
-Game câu cá góc nhìn thứ ba: 100 bản đồ thuộc 12 vùng sinh thái, cá có hành vi và dáng thân theo loài, dòng cá mô phỏng ở 120 Hz, có bảo vệ, drone và ca nô rượt đuổi.
+Game câu cá góc nhìn thứ ba: 103 bản đồ thuộc 12 vùng sinh thái, cá có hành vi và dáng thân theo loài, dòng cá mô phỏng ở 120 Hz, có bảo vệ, drone và ca nô rượt đuổi.
 
 Bản chính là `desktop-playable` (Three.js + Electron). Bản Unity trong `Assets/` đang tạm dừng, xem [docs/UNITY.md](docs/UNITY.md).
 
 ## Chơi
 
-Mở `release-win-x64\v8.3.1\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+Mở `release-win-x64\v8.4.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
 
 ## Một chuyến câu trộm
 
@@ -30,6 +30,16 @@ Vào bờ, câu, rồi mang cá ra một trong bốn lối thoát mới bán đ�
 Bản đồ tàu ngoài khơi có 1–2 người. Vùng nóng thêm tối đa 2 người. Giỏ còn cá thì chưa đổi mức được.
 
 Tiền câu trộm mua được chín món: giày chạy, sức bền, đế êm, áo tối màu, buồng phổi, ba lô, khoẻ tay, tai mắt, mối quen. Bậc cao đòi cấp cao hơn. Giá và tác dụng nằm trong `src/progress/perks.ts`.
+
+### Nhân vật (`P`)
+
+23 người, mỗi người một kỹ năng riêng. Ba người có sẵn, mười người mua bằng tiền khi đủ cấp, mười người mở bằng việc làm được trong game (câu đủ loài, cắt đuôi người gác, giằng ra được...). Chín kỹ năng phải bấm `G`, có thời gian hồi; còn lại lúc nào cũng có tác dụng. Danh sách nằm trong `src/character/characters.ts`.
+
+### Bản đồ rượt đuổi và thời tiết
+
+Đất sau bờ của hầu hết bản đồ sâu 150–170 m, có hàng rào nhảy qua được (`Space`) mà người gác phải vòng, vách và đống rơm che mắt, nhà thông hai đầu để lách. Ba bản đồ dựng riêng, mở sẵn từ cấp 1: **Làng Bến Rơm**, **Rừng Già Suối Mây**, **Thung Lũng Mùa Mưa**.
+
+Trời đổi giữa quang mây, nhiều mây, mưa, giông, sương mù và tuyết, tuỳ vùng. Mưa át tiếng chân, sương che mắt người gác, giông thì drone không bay nhưng chớp làm lộ mình. Đất ướt và tuyết in dấu chân, người gác mất dấu sẽ lần theo; lội nước thì đứt dấu.
 
 ## Rê mồi
 
@@ -55,6 +65,8 @@ Khi dòng, cá ra dấu khoảng 0,7 giây trước khi phóng chạy, đổi h�
 | `1`–`4` | Đổi bộ cần |
 | `L` / `V` / `K` / `[` `]` | Sonar: bật, đổi chế độ, khoá chỗ, đổi tầm quét |
 | `U` | Nhìn dưới nước theo mồi |
+| `G` | Dùng kỹ năng của nhân vật |
+| `P` | Chọn và mở khoá nhân vật |
 | `M` / `B` / `N` / `F` / `O` | Bản đồ, cửa hàng, nâng cấp và mức khó, sổ cá, cài đặt |
 | `H` | Ẩn hiện bảng phím nhanh bên phải màn hình |
 | `J` / `Esc` | Ẩn hiện nhiệm vụ, tạm dừng |

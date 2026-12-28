@@ -25,7 +25,7 @@ const r = await g.evaluate(async () => {
           if (!e) continue;
           e.min = Math.min(e.min, d); e.top = Math.max(e.top, x.aware);
           if (!x.sees && d < 12) { const yaw = x.root.rotation.y + x.lookYaw, c = (Math.sin(yaw) * (pos.x - gp.x) + Math.cos(yaw) * (pos.z - gp.z)) / d, los = W.lineOfSight(gp, pos, sense.crouching ? .75 : 1.5), w = sense.reeds ? 'bụi' : !los ? 'bị che' : c < Math.cos(40 * Math.PI / 180) ? 'ngoài góc nhìn' : 'quá tầm'; e.why[w] = (e.why[w] ?? 0) + dt; }
-          if (d > 15) { near.delete(x); o.lượt++; if (e.top > 0.35) o.đểÝ++; else { o.lờ++; o.gầnNhấtMàLờ = Math.min(o.gầnNhấtMàLờ, +e.min.toFixed(1)); const w = Object.entries(e.why).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '?'; o.vìSao[w] = (o.vìSao[w] ?? 0) + 1; } }
+          if (d > 15) { near.delete(x); o.lượt++; if (e.top > 0.35) o.đểÝ++; else { o.lờ++; const w = Object.entries(e.why).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '?'; const m = w === 'bị che' ? 'gầnNhấtBịChe' : 'gầnNhấtMàLờ'; o[m] = Math.min(o[m] ?? 99, +e.min.toFixed(1)); /* có vách chắn giữa thì không thấy là đúng */ o.vìSao[w] = (o.vìSao[w] ?? 0) + 1; } }
         }
         if (S.globalState === 'Chase' && !end) { end = t; o.nhậnRa++; o.lượt++; }
         if (caught) { o.tóm++; break; }

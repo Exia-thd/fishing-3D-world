@@ -99,6 +99,8 @@ export class TwoTierFishSystem {
   /** 0..1, khu càng sâu cá càng to. */
   public richAt: (x: number, z: number) => number = () => 0;
 
+  /** Kỹ năng nhân vật: cá cắn mau hơn, cá to hơn. */
+  public biteMult = 1; public bigBonus = 0;
   public onCatch?: (rec: CatchRecord) => void;
   public onEvent?: (msg: string, kind?: 'info' | 'warn' | 'alert' | 'good') => void;
   public onSplash?: (pos: THREE.Vector3, size: number) => void;
@@ -122,7 +124,7 @@ export class TwoTierFishSystem {
     this.physics.onJump = () => this.onSplash?.(this.heroPos, 1.8);
   }
 
-  private rollWeight(sp: SpeciesRecord, rich: number) { return Math.max(0.12, sp.maxIGFAWeightKg * (0.035 + 0.93 * Math.pow(Math.random(), 2.7 - 0.85 * rich))); }
+  private rollWeight(sp: SpeciesRecord, rich: number) { return Math.max(0.12, sp.maxIGFAWeightKg * (0.035 + 0.93 * Math.pow(Math.random(), 2.7 - 0.85 * (rich + this.bigBonus)))); }
   /** Đưa con cá ở quá xa về vùng nước quanh người câu, ngoài tầm nhìn xuống nước. */
   private relocate(f: AmbientFish, bed: BedFn, r0 = 16, r1 = 72): boolean {
     for (let k = 0; k < 14; k++) {
@@ -296,7 +298,7 @@ export class TwoTierFishSystem {
     for (const f of this.ambientFish) { const q = f.jumpT > 0 ? 0 : this.interestOf(f, bed) * (idle ? 1 / (1 + f.weightKg * 0.12) : 1); qs.push(q); sum += q; best = Math.max(best, q); }
     if (sum <= 0) return;
     // Rủi ro theo giây: chờ trung vị ~9 s khi hợp mồi, ~20 s khi sai mồi.
-    const rate = (0.035 + 0.085 * Math.min(1.5, best)) * (1 - over * 0.8);
+    const rate = (0.035 + 0.085 * Math.min(1.5, best)) * (1 - over * 0.8) * this.biteMult;
     if (Math.random() > rate * dt) return;
     let r = Math.random() * qs.reduce((a, q) => a + q * q, 0);
     for (let i = 0; i < qs.length; i++) {

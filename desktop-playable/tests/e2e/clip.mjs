@@ -1,7 +1,7 @@
 // Đi thẳng vào vật thể: bắn tia vào hình thật rồi cho nhân vật bước tới, bước qua được mặt vật là đi xuyên. node tests/e2e/clip.mjs [vùng,vùng]
 import { open } from './lib.mjs';
 const { b, g, errors } = await open(), only = process.argv[2]?.split(',');
-const ids = await g.evaluate(() => { const s = {}; for (const m of __g.maps) s[m.biomeId] ??= m.mapId; return s; });
+const ids = await g.evaluate(() => { const s = {}; for (const m of __g.maps) { s[m.biomeId] ??= m.mapId; if (+m.mapId.slice(4) > 100) s[m.mapId] = m.mapId; } return s; });
 let hits = 0, thru = 0, lost = 0;
 for (const [bio, id] of Object.entries(ids)) {
   if (only && !only.includes(bio)) continue;

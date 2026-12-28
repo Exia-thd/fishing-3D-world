@@ -2,19 +2,19 @@ import { TRAITS } from '../world/mapTraits';
 import { BIOME_PROFILES, MapManifestRecord, SpeciesRecord } from '../data/dataLoader';
 import type { FishingPhysicsEngine } from '../physics/fishingPhysics';
 import type { SaveData, SaveStore } from '../save/saveStore';
-import { CHARACTER_PRESETS } from '../character/anglerController';
+import { peoplePage } from './people';
 import { formatVnd, Progression } from '../progress/progression';
-import { LURE_SHOP, MAX_TIER, requiredLevel, UPGRADE_LABEL, UpgradeKind, upgradePrice } from '../progress/catalog';
+import { LURE_SHOP, MAX_TIER, OPEN_MAPS, requiredLevel, UPGRADE_LABEL, UpgradeKind, upgradePrice } from '../progress/catalog';
 import { DIFFICULTIES, perkLevel, perkPrice, PERKS } from '../progress/perks';
 import { esc } from './hud';
 import { LEGEND } from './paperMap';
 
-export type Tab = 'none' | 'pause' | 'maps' | 'shop' | 'skills' | 'log' | 'settings';
-const TABS: [Tab, string, string][] = [['pause', 'Tạm dừng', 'Esc'], ['maps', 'Bản đồ', 'M'], ['shop', 'Cửa hàng', 'B'], ['skills', 'Nâng cấp', 'N'], ['log', 'Sổ cá', 'F'], ['settings', 'Cài đặt', 'O']];
+export type Tab = 'none' | 'pause' | 'maps' | 'shop' | 'people' | 'skills' | 'log' | 'settings';
+const TABS: [Tab, string, string][] = [['pause', 'Tạm dừng', 'Esc'], ['maps', 'Bản đồ', 'M'], ['shop', 'Cửa hàng', 'B'], ['people', 'Nhân vật', 'P'], ['skills', 'Nâng cấp', 'N'], ['log', 'Sổ cá', 'F'], ['settings', 'Cài đặt', 'O']];
 const CONTROLS: [string, string][] = [
   ['W A S D', 'Đi lại'], ['Shift', 'Giữ để chạy, bấm đúp để lộn'], ['Space', 'Nhảy; đang nấp thì nín thở'], ['C', 'Cúi, đi êm; đang bơi thì lặn'],
   ['Chuột trái', 'Giữ để ném, giữ để thu dây'], ['Chuột phải', 'Nhấp mồi, giật đóng lưỡi, ghì cần'], ['Lăn chuột', 'Tăng giảm côn máy'], ['A / D', 'Khi dòng cá: ghì cần ngược hướng cá'],
-  ['E', 'Đỡ cú lắc đầu, vớt cá, chui nấp, lên xuồng, thoát'], ['Z / R', 'Quẳng bao cá lại, ném đá dụ bảo vệ'], ['X', 'Cất hoặc rút cần'], ['1 – 4', 'Đổi bộ cần'], ['U', 'Nhìn dưới nước theo mồi'],
+  ['E', 'Đỡ cú lắc đầu, vớt cá, chui nấp, lên xuồng, thoát'], ['Z / R', 'Quẳng bao cá lại, ném đá dụ bảo vệ'], ['G', 'Kỹ năng riêng của nhân vật'], ['X', 'Cất hoặc rút cần'], ['1 – 4', 'Đổi bộ cần'], ['U', 'Nhìn dưới nước theo mồi'],
   ['L / V / K', 'Sonar: bật, đổi chế độ, khoá chỗ'], ['` / Q', 'Khoá nhìn mồi, đánh dấu chỗ ném'], ['J', 'Ẩn hiện nhiệm vụ'], ['F11', 'Toàn màn hình']
 ];
 
@@ -43,7 +43,7 @@ export class Menus {
     if (this.tab === 'none') { this.root.innerHTML = ''; return; }
     const old = this.root.querySelector('.scroll')?.scrollTop ?? 0, same = this.root.dataset.tab === this.tab;
     this.root.dataset.tab = this.tab;
-    const body = this.tab === 'maps' ? this.maps() : this.tab === 'shop' ? this.shop() : this.tab === 'skills' ? this.skills() : this.tab === 'log' ? this.log() : this.tab === 'settings' ? this.settings() : this.pause();
+    const body = this.tab === 'maps' ? this.maps() : this.tab === 'shop' ? this.shop() : this.tab === 'people' ? peoplePage(this.h.prog, this.h.locked()) : this.tab === 'skills' ? this.skills() : this.tab === 'log' ? this.log() : this.tab === 'settings' ? this.settings() : this.pause();
     this.root.innerHTML = `<div class="menu"><nav>${TABS.map(([t, l, k]) => `<button data-a="tab" data-v="${t}" class="${t === this.tab ? 'act' : ''}">${l}<kbd>${k}</kbd></button>`).join('')}<span class="grow"></span><b class="cash">${formatVnd(this.h.prog.state.cashVnd)}</b><button data-a="resume" class="primary">Câu tiếp</button></nav><div class="scroll">${body}</div></div>`;
     const c = this.root.querySelector('canvas.chart') as HTMLCanvasElement | null; if (c) this.h.chart(c);
     if (same) this.root.querySelector('.scroll')!.scrollTop = old;
@@ -62,7 +62,7 @@ export class Menus {
   }
 
   private maps() {
-    const { maps, prog } = this.h, cur = this.h.currentMap().mapId, list = this.biome === 'ALL' ? maps : maps.filter(m => m.biomeId === this.biome);
+    const { maps, prog } = this.h, cur = this.h.currentMap().mapId, list = this.biome === 'ALL' ? [...maps].sort((a, b) => +OPEN_MAPS.includes(b.mapId) - +OPEN_MAPS.includes(a.mapId)) : maps.filter(m => m.biomeId === this.biome);
     const lk = this.h.locked();
     return `<canvas class="chart"></canvas><div class="legend">${LEGEND}</div>${lk ? `<p class="note">${esc(lk)}</p>` : ''}<div class="chips"><button data-a="biome" data-v="ALL" class="${this.biome === 'ALL' ? 'act' : ''}">Tất cả ${maps.length}</button>${Object.values(BIOME_PROFILES).map(b => `<button data-a="biome" data-v="${b.biomeId}" class="${this.biome === b.biomeId ? 'act' : ''}">${esc(b.nameVI)}</button>`).join('')}</div>
       <label class="check"><input type="checkbox" data-set="freeRoam" ${prog.state.settings.freeRoam ? 'checked' : ''}> Đi tự do, bỏ qua yêu cầu cấp</label>
@@ -109,12 +109,11 @@ export class Menus {
   private settings() {
     const s = this.h.prog.state.settings;
     const chk = (k: keyof SaveData['settings'], l: string) => `<label class="check"><input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}> ${l}</label>`;
-    return `<section class="cols"><div><h3>Nhân vật</h3>${CHARACTER_PRESETS.map(c => `<div class="line"><div><b>${esc(c.label)}</b><small>${esc(c.desc)}</small></div><button data-a="char" data-v="${c.id}" class="${s.character === c.id ? 'act' : ''}">${s.character === c.id ? 'Đang chọn' : 'Chọn'}</button></div>`).join('')}</div>
-      <div><h3>Hình và tiếng</h3><div class="chips">${([['medium', 'Đồ hoạ: Vừa'], ['high', 'Đồ hoạ: Cao (GTA V)'], ['ultra', 'Đồ hoạ: Siêu thực']] as const).map(([v, l]) => `<button data-a="qual" data-v="${v}" class="${s.quality === v ? 'act' : ''}">${l}</button>`).join('')}</div>
+    return `<section class="cols"><div><h3>Hình và tiếng</h3><div class="chips">${([['medium', 'Đồ hoạ: Vừa'], ['high', 'Đồ hoạ: Cao (GTA V)'], ['ultra', 'Đồ hoạ: Siêu thực']] as const).map(([v, l]) => `<button data-a="qual" data-v="${v}" class="${s.quality === v ? 'act' : ''}">${l}</button>`).join('')}</div>
       <label class="range">Góc nhìn <output>${s.fov}°</output><input type="range" min="50" max="95" value="${s.fov}" data-set="fov"></label>
       <label class="range">Âm lượng <output>${Math.round(s.volume * 100)}%</output><input type="range" min="0" max="100" value="${Math.round(s.volume * 100)}" data-set="volume"></label>
       ${chk('reflections', 'Mặt nước phản chiếu cảnh vật (tắt đi nếu máy yếu)')}${chk('autoRes', 'Tự giảm độ nét khi khung hình tụt dưới 50')}
-      <h3>Cách chơi</h3>${chk('holdToReel', 'Giữ chuột trái để thu dây (bỏ chọn: bấm để bật tắt)')}${chk('hintsAlways', 'Luôn hiện chỉ dẫn phím và bảng thông số (bỏ chọn: chỉ hiện mấy lần đầu)')}${chk('quickKeys', 'Bảng phím nhanh bên phải màn hình (phím H)')}${chk('juice', 'Khựng hình lúc đóng lưỡi, quay chậm khi cá lớn nhảy')}${chk('freeRoam', 'Đi tự do mọi bản đồ')}${chk('relaxed', 'Câu thong thả: không chỉ tiêu, không nợ, bị bắt chỉ mất cá')}<h3>Ghi công</h3><p class="note">Nhân vật: Microsoft Rocketbox (MIT). Hoạt ảnh: Quaternius (CC0). Đá, gỗ, vật liệu nền: Poly Haven (CC0). Trên Sketchfab, giấy phép CC BY 4.0, đã giảm lưới và nén ảnh: Fishing Supplies Set (FrodoUndead), Blue Fishing Lure (davidg.dev), Coral (rkuhlf), Barramundi fish (Beeapo), Sailfish (Mateus Schwaab), Blue Marlin (An Evil Sonic), Northern Pike (Nullified), mahi mahi (fishdohnfish1019name), Spinning Reel (SiBeRiEIIIkA), Fishing Tackle Box (Sebastian Webster), Viet Boat (jojo_kyduyen), Old Boat (donnichols), Stilt house in DenHung (Wang Sh D), Stylized Lotus Flower (Kigha). Cá lóc: ffish.asia / floraZia.com (CC0). Âm thanh từ Wikimedia Commons, đã cắt và cân âm lượng: ếch đêm (ElemePodcast, CC BY 4.0), chim rừng sáng sớm (DivyaCM, CC BY 4.0), sóng biển (Luftrum, CC BY 3.0), ve (Ngguls, CC0), sóng bờ, suối, tiếng quẫy nước (earthcalling, stephan, gradha, phạm vi công cộng).</p></div></section>`;
+      <h3>Cách chơi</h3>${chk('holdToReel', 'Giữ chuột trái để thu dây (bỏ chọn: bấm để bật tắt)')}${chk('hintsAlways', 'Luôn hiện chỉ dẫn phím và bảng thông số (bỏ chọn: chỉ hiện mấy lần đầu)')}${chk('quickKeys', 'Bảng phím nhanh bên phải màn hình (phím H)')}${chk('juice', 'Khựng hình lúc đóng lưỡi, quay chậm khi cá lớn nhảy')}${chk('freeRoam', 'Đi tự do mọi bản đồ')}${chk('relaxed', 'Câu thong thả: không chỉ tiêu, không nợ, bị bắt chỉ mất cá')}<h3>Ghi công</h3><p class="note">Hai mươi bốn nhân vật: Microsoft Rocketbox (MIT). Hoạt ảnh: Quaternius (CC0). Đá, gỗ, vật liệu nền: Poly Haven (CC0). Trên Sketchfab, giấy phép CC BY 4.0, đã giảm lưới và nén ảnh: Fishing Supplies Set (FrodoUndead), Blue Fishing Lure (davidg.dev), Coral (rkuhlf), Barramundi fish (Beeapo), Sailfish (Mateus Schwaab), Blue Marlin (An Evil Sonic), Northern Pike (Nullified), mahi mahi (fishdohnfish1019name), Spinning Reel (SiBeRiEIIIkA), Fishing Tackle Box (Sebastian Webster), Viet Boat (jojo_kyduyen), Old Boat (donnichols), Stilt house in DenHung (Wang Sh D), Stylized Lotus Flower (Kigha). Cá lóc: ffish.asia / floraZia.com (CC0). Âm thanh từ Wikimedia Commons, đã cắt và cân âm lượng: ếch đêm (ElemePodcast, CC BY 4.0), chim rừng sáng sớm (DivyaCM, CC BY 4.0), sóng biển (Luftrum, CC BY 3.0), ve (Ngguls, CC0), sóng bờ, suối, tiếng quẫy nước (earthcalling, stephan, gradha, phạm vi công cộng).</p></div></section>`;
   }
 
   private input(t: HTMLInputElement) {
@@ -146,7 +145,8 @@ export class Menus {
       case 'lure':
         if (v && !p.state.ownedLures.includes(v)) { if (!p.buyLure(v)) break; this.h.coin(); }
         p.equipLure(this.slot, v); this.h.loadoutChanged(); break;
-      case 'char': void this.h.setCharacter(v).then(() => this.render()); return;
+      case 'buychar': if (p.buyCharacter(v)) { this.h.coin(); void this.h.setCharacter(v); } break;
+      case 'char': if (!p.owns(v) || this.h.locked()) return; void this.h.setCharacter(v).then(() => this.render()); return;
       case 'qual':
         if (v === 'medium' || v === 'high' || v === 'ultra') {
           p.state.settings.quality = v;

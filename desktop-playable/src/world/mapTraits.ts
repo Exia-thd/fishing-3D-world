@@ -4,7 +4,7 @@ import * as L from './landmarks';
 import * as K from './kit';
 
 /** Dáng địa hình riêng: khoảng cách bờ bên kia, độ cao đồi, ruộng bậc thang, đảo [x, z, bán kính, cao]. */
-export interface TerrainShape { width?: number; relief?: number; terrace?: number; isles?: [number, number, number, number][]; coast?: 'beach'; reef?: 'sand' }
+export interface TerrainShape { width?: number; relief?: number; terrace?: number; isles?: [number, number, number, number][]; coast?: 'beach'; reef?: 'sand'; /** Bề sâu dải đất đi được sau bờ, nửa bề ngang, và độ cao nền nếu san phẳng cho làng xóm. */ land?: number; half?: number; plain?: number }
 export interface Region { x0: number; x1: number; z0: number; z1: number; dmin?: number; dmax?: number }
 /** Bộ công cụ bày cảnh mà WorldSceneBuilder cung cấp. Khoảng cách tính bằng mét, người câu ở gốc và nhìn về +z. */
 export interface Stage {
@@ -33,6 +33,8 @@ export interface MapTrait {
   port?: 'canal' | 'dam' | 'arena';
   /** Đèn hải đăng quét ban đêm: toạ độ bóng đèn. */
   beam?: [number, number, number];
+  /** Kiểu bày vật rượt đuổi: xóm có ngõ ngách, rừng cây đổ, thung lũng nhiều mái trú. */
+  chase?: 'village' | 'forest' | 'rain';
   marks?: (s: Stage) => void;
 }
 const shallow = (x0: number, x1: number, z0: number, z1: number, dmin = 0.2, dmax = 2.2): Region => ({ x0, x1, z0, z1, dmin, dmax });
@@ -154,5 +156,9 @@ export const TRAITS: Record<string, MapTrait> = {
   MAP_097: { note: 'Bến container, Cầu Cầu Vồng và tháp đỏ trắng.', marks: s => { s.put(L.cauTreo(280, 58, 0xe8ecee), -30, 142, 0.12, { y: 0 }); s.put(L.thapTokyo, 64, 236, 0, { y: 1 }); } },
   MAP_098: { note: 'Kênh hẹp giữa hai dãy nhà gạch, cầu đá cong và cối xay gió.', port: 'canal', look: { tint: 0x33402c, clarityM: 2, trees: [['willow', 1], ['broad', 3]], far: [] }, shape: { width: 38 }, marks: s => { s.put(L.nhaPho(26, s.seed % 90), 0, 48, 0, { y: 2.2 }); s.put(L.cauDa(40, 3, 0xa87a60, 5), 46, 19, Math.PI / 2, { y: 0 }); s.put(L.cauDa(40, 3, 0xa87a60, 5), -50, 19, Math.PI / 2, { y: 0 }); s.put(L.coiXay(), 66, 74, 0.2, { y: 2 }); for (let i = 0; i < 4; i++) s.put(k => { k.hull('plain', [[-9, 1.2, 1.2, 1, -0.4], [-6, 2, 1.1, 1.8, -0.5], [6, 2, 1.1, 1.8, -0.5], [9, 0.5, 1.5, 0.3, -0.2]], [0x24382f, 0x4a2a24, 0x24344a, 0x3a3a3a][i], 0x8a7a60); k.box('planks', 3.2, 1.3, 11, [0, 1.7, -1], [0xb8a888, 0x8a4a38, 0x9ab0b8, 0xc8b070][i]); for (let j = 0; j < 5; j++) for (const q of [-1, 1]) k.box('glow', 0.05, 0.6, 0.9, [q * 1.62, 1.8, -5 + j * 2], 0xffd9a0); }, -40 + i * 25 + (i > 1 ? 8 : 0), 35, Math.PI / 2, { y: 0, float: 0.4 }); } },
   MAP_099: { note: 'Đập vòm Hoover chắn hẻm núi đỏ, nước hồ xanh thẳm.', port: 'dam', look: { tint: 0x0f6a74, clarityM: 9, zenith: 0x2468c0, horizon: 0xd8d0c0, haze: 0.0016 }, marks: s => { s.put(L.dam(150, 62, 0, 34), 0, 150, 0, { y: 0 }); for (const x of [-26, 26]) s.put(k => { for (const q of [-5, 5]) { k.cyl('concrete', 4, 3.6, 60, [q, 22, 0], 0xe0d8c4, [0, 0, 0], 16); k.cyl('plain', 4.2, 1, 4, [q, 54, 0], 0xb0603c, [0, 0, 0], 16); } }, x, 122, 0, { y: 0 }); for (const q of [-1, 1]) for (let i = 0; i < 4; i++) s.put(L.nui(62, 92 + i * 12, { base: 0x9a5a3c, tint: 0xc88a5c, seed: i * 3 + q }), q * (112 + (i % 2) * 14), 26 + i * 48, i, { y: 0 }); s.range(4, 330, 130, 120, { base: 0x9a5a3c, tint: 0xc89a70 }); } },
-  MAP_100: { note: 'Khán đài vòng cung sáng đèn, màn hình lớn giữa mặt nước.', port: 'arena', look: { tint: 0x14507a, clarityM: 6 }, marks: s => { s.put(L.khanDai, 0, 34, 0, { y: 0 }); } }
+  MAP_100: { note: 'Khán đài vòng cung sáng đèn, màn hình lớn giữa mặt nước.', port: 'arena', look: { tint: 0x14507a, clarityM: 6 }, marks: s => { s.put(L.khanDai, 0, 34, 0, { y: 0 }); } },
+  // ───── Ba bản đồ dựng riêng cho chuyện rượt đuổi ─────
+  MAP_101: { note: 'Xóm bảy chục nóc nhà sau bến: ngõ 5 mét, nhà thông hai đầu, sân rơm, đình làng. Bị đuổi thì lách ngõ.', chase: 'village', bare: true, look: { tint: 0x5a6a48, clarityM: 2, trees: [['banana', 3], ['palm', 3], ['broad', 2]], far: ['bamboo', 'broad', 'palm'], treeCount: 46, bushes: 40, horizon: 0xe4d8c0 }, shape: { width: 150, land: 205, half: 300, plain: 2.1 }, marks: s => { s.sf(-24, 12, 2.2); s.boat('viet', 14, 12, 0.7); s.boat('ghe', -30, 30, 1.6, 0x3f7a4c); s.boat('ghe', 36, 44, -1.4, 0x9a4a34); s.boat('go', 22, 9, 0.4); s.put(L.chuaThai, 30, 176, 0, { clear: 16 }); } },
+  MAP_102: { note: 'Rừng già cây to che kín trời, thân đổ ngổn ngang, sương vướng ngang gối. Chạy quanh gốc cây, nhảy qua thân đổ.', chase: 'forest', bare: true, look: { tint: 0x2c4a34, clarityM: 2.6, trees: [['rain', 5], ['broad', 3], ['bamboo', 2]], far: ['rain', 'broad', 'rain'], treeCount: 122, bushes: 90, rocks: 16, haze: 0.0044, horizon: 0xc4d2c4, zenith: 0x4a7a9a, grassCol: 0x5f8a3c, topTint: 0x9ab878 }, shape: { width: 108, land: 215, relief: 1.7 }, marks: s => { s.boat('go', 13, 9, 0.6); s.house(-21, -12, 0.5, 0x7a6248, 0x5a5a40); s.rocks(8, { x0: 12, x1: 70, z0: 16, z1: 50, dmin: 0.4, dmax: 6 }, 1.6, 3.4); } },
+  MAP_103: { note: 'Thung lũng gần như ngày nào cũng mưa. Mưa át tiếng chân, giông thì drone không cất cánh, nhưng bùn in dấu giày.', chase: 'rain', bare: true, look: { tint: 0x6a5c3c, clarityM: 1.3, trees: [['banana', 4], ['bamboo', 3], ['broad', 2]], far: ['bamboo', 'broad', 'rain'], treeCount: 64, bushes: 60, rocks: 12, reeds: 420, horizon: 0xb8c4c4, zenith: 0x5a7488, haze: 0.0038, grassCol: 0x6a9a44, topTint: 0x98a878, water: [0.8, 0.35] }, shape: { width: 128, land: 195, relief: 2.3 }, marks: s => { s.fall(-44, 124, 13, 30); s.fall(52, 128, 9, 24); s.range(4, 330, 125, 120, { base: 0x4a6a4c, tint: 0x607864 }); s.boat('viet', 13, 11, 0.7); s.sf(-23, 12, 2.2); s.house(23, -11, -0.4, 0x8a7a60, 0x6f8a86, 0.5); } }
 };

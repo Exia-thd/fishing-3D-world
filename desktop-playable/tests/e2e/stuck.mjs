@@ -1,7 +1,7 @@
 // Ngược với clip.mjs: va chạm không được nhốt ai. Người đi từ bến, lên cầu, chèo xuồng ra; người gác đi hết vòng tuần.
 import { open } from './lib.mjs';
 const { b, g, errors } = await open(), only = process.argv[2]?.split(',');
-const ids = await g.evaluate(() => { const s = {}; for (const m of __g.maps) s[m.biomeId] ??= m.mapId; return s; }); let bad = 0;
+const ids = await g.evaluate(() => { const s = {}; for (const m of __g.maps) { s[m.biomeId] ??= m.mapId; if (+m.mapId.slice(4) > 100) s[m.mapId] = m.mapId; } return s; }); let bad = 0;
 for (const [bio, id] of Object.entries(ids)) {
   if (only && !only.includes(bio)) continue;
   const r = await g.evaluate(async id => {

@@ -16,6 +16,8 @@ export class FishingAudioSynth {
   private dcGain: GainNode | null = null;
   private water: GainNode | null = null;
   private wind: GainNode | null = null;
+  private rainHi: GainNode | null = null;
+  private rainLo: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private dragTickAccum = 0;
   private warnT = 0;
@@ -48,6 +50,7 @@ export class FishingAudioSynth {
     this.dcOsc.start();
     this.water = this.bed(420, 0.9, 0.17);
     this.wind = this.bed(240, 0.5, 0.07);
+    this.rainHi = this.bed(5200, 0.35, 0.11); this.rainLo = this.bed(900, 0.4, 0.05);
     void this.loadClips();
   }
 
@@ -147,6 +150,22 @@ export class FishingAudioSynth {
       for (let i = 0; i < n; i++) this.tone('sine', f * (1 + Math.random() * 0.25), f * (0.85 + Math.random() * 0.4), 0.014 * life01, i * (0.09 + Math.random() * 0.05), 0.075);
     }
   }
+  /** Mưa rào rào, càng to càng dày; giông thì có sấm. */
+  public updateRain(rain01: number) {
+    if (!this.ctx) return; const t = this.ctx.currentTime;
+    this.rainHi?.gain.setTargetAtTime(0.2 * rain01, t, 0.6); this.rainLo?.gain.setTargetAtTime(0.16 * rain01 * rain01, t, 0.8);
+  }
+  public playThunder(delay: number, near01: number) {
+    if (!this.ctx || !this.master || !this.noise) return; const c = this.ctx, t0 = c.currentTime + delay, v = 0.22 + 0.5 * near01;
+    for (const [at, k, dur, cut] of [[0, 1, 0.5 + near01 * 0.5, 300 + 1500 * near01], [0.25, 0.8, 1.7, 220], [0.9, 0.55, 2.6, 130]] as const) {
+      const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), t = t0 + at; s.buffer = this.noise; s.loop = true; s.playbackRate.value = 0.6; f.type = 'lowpass'; f.frequency.setValueAtTime(cut, t); f.frequency.exponentialRampToValueAtTime(60, t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v * k, t + 0.06); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random() * 2); s.stop(t + dur + 0.05);
+    }
+  }
+  public playZap() { this.tone('sawtooth', 1800, 60, 0.12, 0, 0.35); this.burst(0.14, 5200, 400, 0.18); }
+  public playHiss() { this.burst(0.2, 6000, 900, 1.6); }
+  /** Giọng gọi vọng lại từ xa. */
+  public playVoice() { for (const [at, f] of [[0, 330], [0.24, 410], [0.7, 300], [0.94, 370]] as const) { this.tone('sawtooth', f, f * 0.82, 0.035, at, 0.2); this.tone('triangle', f * 2.1, f * 1.7, 0.03, at, 0.18); } }
   public updateSteps(dt: number, speed: number, crouch: boolean) {
     if (speed < 0.4) { this.stepT = 0.1; return; }
     this.stepT -= dt * (0.9 + speed * 0.42);
@@ -202,7 +221,7 @@ export class FishingAudioSynth {
   public silence() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    for (const g of [this.dcGain, this.water, this.wind, ...this.beds.values(), ...this.hum.map(h => h.g)]) g?.gain.setTargetAtTime(0, t, 0.1);
+    for (const g of [this.dcGain, this.water, this.wind, this.rainHi, this.rainLo, ...this.beds.values(), ...this.hum.map(h => h.g)]) g?.gain.setTargetAtTime(0, t, 0.1);
   }
   public playSplash(intensity = 1) {
     const big = Math.min(1.8, intensity);

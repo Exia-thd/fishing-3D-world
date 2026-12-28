@@ -63,6 +63,14 @@ export class PatrolGuardSystem {
   /** Mức khó và đồ nâng cấp của người chơi, main.ts gán vào trước khi rải người. */
   public tune: Difficulty = DIFFICULTIES[1];
   public fx: PerkFx = NO_PERKS;
+  /** Trời ảnh hưởng tới mắt và tai: main.ts gán mỗi khung hình. */
+  public air = { sight: 1, hear: 1, rain: 0 };
+  /** Kỹ năng nhân vật: đám khói chắn mắt, giả dạng, đèn pin bị tắt. */
+  public smokes: { x: number; z: number; t: number }[] = [];
+  public disguiseT = 0; public darkT = 0; public darkAt = { x: 0, z: 0 };
+  /** Dấu chân trên đất ướt, cũ trước mới sau; `age` là giây kể từ lúc in. */
+  public tracks: () => { x: number; z: number; age: number }[] = () => [];
+  public onTracks?: () => void;
 
   private lights = new LightPool();
   private fans: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial; g: Guard | null; t: number }[] = [];
@@ -122,7 +130,7 @@ export class PatrolGuardSystem {
     // Khu cấm (tuyến cuối cùng) luôn có người; còn lại chia đều, hết tuyến thì hai người đi chung một vòng ở hai đầu
     const order = L.routes.map((_, i) => i).sort((a, b) => (b === R - 1 ? 1 : 0) - (a === R - 1 ? 1 : 0) || hyp(L.routes[a][0], S) - hyp(L.routes[b][0], S)), routes = R ? Array.from({ length: n }, (_, i) => L.routes[order[i % R]]) : [];
     // Mỗi chuyến có một lối thoát bị canh, nên đường về hôm nay chưa chắc là đường về hôm qua.
-    this.watchedExit = L.small || L.exits.length < 3 ? -1 : Math.floor(seed * L.exits.length) % L.exits.length;
+    this.watchedExit = L.small || L.exits.length < 3 || this.fx.trait.freeExits ? -1 : Math.floor(seed * L.exits.length) % L.exits.length;
     if (heat >= 1 && this.watchedExit >= 0) { const e = L.exits[this.watchedExit], pts: P2[] = []; for (let a = 0; a < 4; a++) { const k = this.world.nav.nearest(e.x + Math.cos(a * 1.57) * 11, e.z + Math.sin(a * 1.57) * 11, 3); if (k >= 0) pts.push(this.world.nav.at(k)); } if (pts.length > 1) routes[routes.length - 1] = pts; }
     routes.forEach((route, id) => {
       const root = new THREE.Group(), human = new Humanoid(gltf, true);
@@ -173,7 +181,7 @@ export class PatrolGuardSystem {
     let heard = 0;
     for (const g of this.guards) {
       const d = Math.hypot(g.root.position.x - x, g.root.position.z - z);
-      if (d > radius || g.mood === 'chase' || g.stun > 0) continue;
+      if (d > radius * this.air.hear || g.mood === 'chase' || g.stun > 0) continue;
       heard++; g.aware = Math.min(0.85, Math.max(g.aware, 0.4)); g.doubt = { x, z }; g.wait = 0; g.poke = 0; g.pokeAt = null;
       if (g.mood === 'search') g.todo.unshift({ p: { x, z }, hide: null }); else g.mood = 'look';
       g.goal = { x, z }; this.bark(SAY.what, g);
@@ -184,12 +192,29 @@ export class PatrolGuardSystem {
   public enteredHide(h: HideSpot, seen: boolean) { if (seen) this.burned = h; else if (this.burned === h && this.globalState !== 'Chase') this.burned = null; }
   /** Vừa giằng ra: người đứng sát bị đẩy ngã một lúc. */
   public shove(p: THREE.Vector3, sec: number) { for (const g of this.guards) if (Math.hypot(g.root.position.x - p.x, g.root.position.z - p.z) < 4) g.stun = Math.max(g.stun, sec); if (this.holder) { this.holder.stun = Math.max(this.holder.stun, sec); this.holder.fall = 0; this.holder = null; } this.cooldown = sec; this.report(p.x, p.z, true); }
+  /** Làm một người vấp ngã. */
+  public trip(g: Guard, sec: number) { g.stun = Math.max(g.stun, sec); g.fall = 0; g.path = []; g.goal = null; }
+  /** Xô ngã mọi người trong tầm; họ biết ngay mình là ai. */
+  public knock(p: THREE.Vector3, r: number, sec: number) { const l = this.guards.filter(g => g.stun <= 0 && Math.hypot(g.root.position.x - p.x, g.root.position.z - p.z) < r); for (const g of l) this.trip(g, sec); if (l.length) { this.cooldown = Math.max(this.cooldown, 1.5); this.report(p.x, p.z, true); } return l.length; }
+  /** Tiếng người giả ở xa: ai chưa nhìn thấy mình thì chạy tới đó, kể cả đang đuổi. */
+  public decoy(x: number, z: number, r: number) {
+    let n = this.noise(x, z, r / Math.max(0.3, this.air.hear));
+    if (this.globalState === 'Chase' && !this.seenNow) { Object.assign(this.intel, { x, z, vx: 0, vz: 0, age: Math.max(3, this.intel.age) }); n += this.guards.filter(g => g.mood === 'chase').length; }
+    return n;
+  }
+  private inSmoke(ax: number, az: number, bx: number, bz: number) {
+    for (const s of this.smokes) { if (s.t < 0.35) continue; const dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1, u = Math.max(0, Math.min(1, ((s.x - ax) * dx + (s.z - az) * dz) / L)); if (Math.hypot(ax + dx * u - s.x, az + dz * u - s.z) < 5) return true; }
+    return false;
+  }
   public dropSack(p: THREE.Vector3) { this.sack = p.clone(); }
 
   public canSee(g: Guard, p: PlayerSense, range: number, cosHalf: number): boolean {
     const gp = g.root.position, dx = p.pos.x - gp.x, dz = p.pos.z - gp.z, d = Math.hypot(dx, dz);
     if (p.hidden || p.diving) return false;
     if (p.reeds && d > (g.mood === 'chase' && g.sees ? 4 : 0.8)) return false; // thấy chui vào thì vẫn biết, còn đi ngang thì không
+    if (this.disguiseT > 0 && !p.fishing && p.rodStashed && g.mood !== 'chase' && d > 4) return false;
+    if (this.smokes.length && d > 1.6 && this.inSmoke(gp.x, gp.z, p.pos.x, p.pos.z)) return false;
+    if (this.darkT > 0 && Math.hypot(gp.x - this.darkAt.x, gp.z - this.darkAt.z) < 35) range *= 1 - 0.5 * this.night01;
     if (d > range * (p.swimming ? 0.62 : 1)) return false;
     const yaw = g.root.rotation.y + g.lookYaw;
     const wide = d > SIDE_M ? cosHalf : Math.min(cosHalf, p.crouching ? COS_HOT : COS_SIDE);
@@ -199,10 +224,12 @@ export class PatrolGuardSystem {
 
   public tick(dt: number, p: PlayerSense, light01: number, night01: number, heat = 0, windMps = 3) {
     this.clock += dt; this.night01 = night01; this.px = p.pos.x; this.pz = p.pos.z;
+    this.darkT = Math.max(0, this.darkT - dt); this.disguiseT = this.globalState === 'Chase' || (this.disguiseT > 0 && p.fishing) ? 0 : Math.max(0, this.disguiseT - dt);
+    const wetPro = this.fx.trait.rain ? this.air.rain : 0, hear = this.air.hear * (1 - 0.4 * wetPro);
     this.cooldown = Math.max(0, this.cooldown - dt); this.grace = Math.max(0, this.grace - dt); this.barkT = Math.max(0, this.barkT - dt);
     const I = this.intel; I.age += dt; if (I.radio > 0 && (I.radio -= dt) <= 0 && this.globalState === 'Chase') { this.onRadio?.(); this.bark(SAY.radio); }
     this.pathBudget = 1; this.nearestGuardDistM = 999; this.seenNow = false; this.inspect = null; this.hushOk = p.hush ? 1 : 0;
-    const wary = this.wary > 0 ? 1.18 : 1, base = sightRange(light01, p.crouching, p.rodStashed) * wary * this.tune.sight * this.fx.sight, chase = this.globalState === 'Chase';
+    const wary = this.wary > 0 ? 1.18 : 1, base = sightRange(light01, p.crouching, p.rodStashed) * wary * this.tune.sight * this.fx.sight * this.air.sight * (1 - 0.22 * wetPro), chase = this.globalState === 'Chase';
     let top = 0;
 
     // Ai đuổi thẳng, ai vòng chặn: xếp theo khoảng cách tới chỗ thấy lần cuối
@@ -221,7 +248,7 @@ export class PatrolGuardSystem {
       } else {
         g.aware = Math.max(0, g.aware - dt * (hot ? 0.12 : 0.17));
         // Bước chân: chạy nghe xa, đi khom gần như không nghe
-        const ear = Math.max(p.crouching ? 0 : Math.min(15, p.noiseM * 0.6), p.fishing && !p.reeds ? REEL_M * (p.crouching ? 0.5 : 1) * this.fx.noise : 0);
+        const ear = Math.max(p.crouching ? 0 : Math.min(15, p.noiseM * 0.6) * hear, p.fishing && !p.reeds ? REEL_M * (p.crouching ? 0.5 : 1) * this.fx.noise * hear : 0);
         if ((g.hearT -= dt) <= 0 && this.grace <= 0 && !p.hidden && d < ear) { g.hearT = 0.7; g.aware = Math.min(0.9, g.aware + 0.2); g.doubt = { x: p.pos.x, z: p.pos.z }; if (hot) { I.x = p.pos.x; I.z = p.pos.z; I.age = Math.min(I.age, 1); } else if (g.mood === 'patrol' && g.aware > 0.35) { g.mood = 'look'; g.goal = null; g.wait = 0; this.bark(SAY.what, g); } }
       }
       top = Math.max(top, g.aware);
@@ -229,7 +256,7 @@ export class PatrolGuardSystem {
       this.walk(g, dt, p);
       this.pose(g, dt, d);
     });
-    this.drone.tick(dt, this.grace > 0 ? { ...p, canopy: true } : p, heat, this.alarmed, windMps, night01);
+    this.drone.tick(dt, this.grace > 0 || this.disguiseT > 0 || this.inSmoke(p.pos.x, p.pos.z, p.pos.x, p.pos.z) ? { ...p, canopy: true } : p, heat, this.alarmed, windMps, night01);
     this.boat.tick(dt, p, chase && I.radio <= 0 && I.age < 9 ? I : null, night01);
     top = Math.max(top, this.drone.expose01, this.boat.expose01);
     if (chase && !this.boat.active && this.boat.usable && (p.swimming || p.boating)) this.boat.launch(p.pos);
@@ -255,10 +282,14 @@ export class PatrolGuardSystem {
     // Lục theo suy đoán: chỗ nấp gần hướng chạy nhất, xen mấy điểm bất kỳ. Không ai được mách chỗ thật.
     const hides = W.layout.hides.map(h => ({ h, s: Math.hypot(h.x - ax, h.z - az) + Math.random() * 14 })).filter(q => Math.hypot(q.h.x - I.x, q.h.z - I.z) < 34).sort((a, b) => a.s - b.s).map(q => q.h);
     if (this.burned && hides.includes(this.burned)) { hides.splice(hides.indexOf(this.burned), 1); hides.unshift(this.burned); }
+    // Đất ướt thì còn dấu chân: hai người gần nhất lần theo từ chỗ mất dấu tới dấu cuối cùng.
+    const prints = this.tracks().filter(q => q.age < I.age + 1.5), steps = prints.filter((_, i) => i % 6 === 5 || i === prints.length - 1);
+    if (steps.length > 1) { this.bark(['Đất còn in dấu chân đây này!']); this.onTracks?.(); }
     this.guards.slice().sort((a, b) => hyp(a.root.position, I) - hyp(b.root.position, I)).forEach((g, i) => {
       if (i > 2 && i >= this.tune.pack - 1 && g.mood !== 'chase') return;
       if (i >= this.tune.pack) { g.mood = 'patrol'; g.goal = null; return; }
       g.mood = 'search'; g.goal = null; g.todo = [{ p: { x: I.x + (Math.random() - 0.5) * i * 8, z: I.z + (Math.random() - 0.5) * i * 8 }, hide: null }]; g.aware = Math.min(g.aware, 0.6);
+      if (i < 2 && steps.length > 1) { const e = steps[steps.length - 1], at = W.layout.hides.filter(h => Math.hypot(h.x - e.x, h.z - e.z) < h.r + 2).sort((a, b) => hyp(a, e) - hyp(b, e))[0]; for (const q of steps) g.todo.push({ p: { x: q.x, z: q.z }, hide: null }); if (at) g.todo.push({ p: { x: at.ax, z: at.az }, hide: at }); }
       for (let k = i; k < Math.min(hides.length, 5); k += 3) g.todo.push({ p: { x: hides[k].ax, z: hides[k].az }, hide: hides[k] });
       for (let k = 0; k < 3; k++) { const a = Math.random() * 6.28, r = 8 + Math.random() * 20, c = W.nav.nearest(ax + Math.cos(a) * r, az + Math.sin(a) * r, 4); if (c >= 0) g.todo.push({ p: W.nav.at(c), hide: null }); }
     });
@@ -372,7 +403,7 @@ export class PatrolGuardSystem {
     const gp = g.root.position, t = g.goal; let v = g.speed;
     g.lookYaw += ((g.mood === 'chase' ? 0 : v < 0.1 ? Math.sin(this.clock * 1.15 + g.id) * 0.9 : g.mood === 'search' ? Math.sin(this.clock * 1.8 + g.id) * 0.5 : Math.sin(this.clock * 0.5 + g.id) * 0.22) - g.lookYaw) * Math.min(1, 3 * dt);
     if (!t || v < 0.05) { g.speed = 0; g.stuckT = 0; return; }
-    const nav = this.world.nav, turn = Math.min(0.9, Math.max(0.36, nav.cell * 0.6)), direct = (hyp(gp, t) < 16 && nav.clear(gp.x, gp.z, t.x, t.z)) || (g.sees && hyp(gp, t) < (g.mood === 'chase' ? 9 : 5)); // thấy rõ trước mặt thì lội thẳng ra, lưới đường đi chỉ có trên bờ
+    const nav = this.world.nav, turn = Math.min(0.9, Math.max(0.36, nav.cell * 0.6)), direct = (hyp(gp, t) < 16 && nav.clear(gp.x, gp.z, t.x, t.z)) || (g.sees && hyp(gp, t) < (g.mood === 'chase' ? 9 : 5) && (hyp(gp, t) < 1.6 || !this.world.fenced(gp.x, gp.z, t.x, t.z))); // thấy rõ trước mặt thì lội thẳng ra, lưới đường đi chỉ có trên bờ
     let to: P2 = t;
     if (!direct) {
       g.pathT -= dt;
@@ -413,7 +444,7 @@ export class PatrolGuardSystem {
     const em: Emitter[] = [];
     for (const g of this.guards) {
       const q = g.root.position, yaw = g.root.rotation.y + g.lookYaw, fx = Math.sin(yaw), fz = Math.cos(yaw), e = g.torch;
-      e.x = q.x + fx * 0.45 - fz * 0.24; e.y = q.y + 1.12; e.z = q.z + fz * 0.45 + fx * 0.24; e.tx = q.x + fx * 9; e.ty = q.y + 0.1; e.tz = q.z + fz * 9; em.push(e);
+      e.x = q.x + fx * 0.45 - fz * 0.24; e.y = q.y + 1.12; e.z = q.z + fz * 0.45 + fx * 0.24; e.tx = q.x + fx * 9; e.ty = q.y + 0.1; e.tz = q.z + fz * 9; if (!(this.darkT > 0 && Math.hypot(q.x - this.darkAt.x, q.z - this.darkAt.z) < 35)) em.push(e);
     }
     if (this.drone.flying) em.push(this.drone.light); if (this.boat.active) em.push(this.boat.light);
     this.lights.update(em, p.pos, this.night01, dt);

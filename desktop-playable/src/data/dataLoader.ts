@@ -1,3 +1,4 @@
+import { EXTRA_MAPS } from './extraMaps';
 import speciesBundle from '../../../Assets/Resources/Data/fish_species_250.json';
 import mapsCsvRaw from '../../../Assets/Resources/Data/100_maps_manifest.csv?raw';
 
@@ -116,5 +117,5 @@ export async function loadCanonicalDatasets(): Promise<{ species: SpeciesRecord[
       copernicusAttribution: c[14]
     });
   }
-  return { species: speciesBundle.species as SpeciesRecord[], maps };
+  return { species: speciesBundle.species as SpeciesRecord[], maps: [...maps, ...EXTRA_MAPS] };
 }

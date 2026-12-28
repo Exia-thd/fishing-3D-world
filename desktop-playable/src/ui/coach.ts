@@ -1,8 +1,8 @@
 import type { SaveStore } from '../save/saveStore';
 
 /** Chữ chỉ phím chỉ đi cùng người chơi mấy lần đầu; sau đó phải đọc dây, cần, nước và tiếng. */
-export type HintKey = 'cast' | 'work' | 'follow' | 'bite' | 'run' | 'lean' | 'tired' | 'shake' | 'refuse' | 'skiff';
-const TIMES: Record<HintKey, number> = { cast: 3, work: 4, follow: 4, bite: 3, run: 3, lean: 3, tired: 3, shake: 3, refuse: 6, skiff: 3 };
+export type HintKey = 'cast' | 'work' | 'follow' | 'bite' | 'run' | 'lean' | 'tired' | 'shake' | 'refuse' | 'skiff' | 'tracks';
+const TIMES: Record<HintKey, number> = { cast: 3, work: 4, follow: 4, bite: 3, run: 3, lean: 3, tired: 3, shake: 3, refuse: 6, skiff: 3, tracks: 3 };
 
 /** Trong một trận, cá chạy rồi mệt rồi lại chạy vẫn tính là một lần dạy. */
 const FIGHT = new Set<HintKey>(['run', 'lean', 'tired', 'shake']);

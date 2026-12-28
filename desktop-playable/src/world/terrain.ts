@@ -22,16 +22,18 @@ export function extentOf(biome: string, shape: TerrainShape): Extent {
   switch (biome) {
     case 'OffshorePelagic': return e(60, -40, 60);
     case 'UrbanHarbor': return e(190, -70, 130);
-    case 'AlpineMountainStream': return e(76, -84, 170);
-    case 'NordicFjord': return e(120, -96, 130);
-    case 'ArcticIceTundra': return e(190, -92, 110);
-    case 'SurfAndRock': return e(250, -96, 130);
-    case 'TropicalCoralReef': return e(250, -80, 210);
-    default: return e(300, -100, Math.min(300, (shape.width ?? 182) + 60));
+    case 'AlpineMountainStream': return e(76, -150, 170);
+    case 'NordicFjord': return e(120, -160, 130);
+    case 'ArcticIceTundra': return e(190, -160, 110);
+    case 'SurfAndRock': return e(250, -165, 130);
+    case 'TropicalCoralReef': return e(250, -150, 210);
+    default: return e(shape.half ?? 300, -(shape.land ?? LAND), Math.min(300, (shape.width ?? 182) + 60));
   }
 }
+/** Bề sâu mặc định của dải đất sau bờ: đủ chỗ cho một cuộc rượt có đường vòng. */
+const LAND = 170;
 /** Sau lưng chỗ câu là một dải đất thoải để đi lại, rồi mới tới đồi dốc. */
-const inland = (d: number) => (d < 18 ? d : d < 95 ? 18 + (d - 18) * 0.22 : 34.94 + (d - 95));
+const strip = (d: number, to: number) => (d < 18 ? d : d < to ? 18 + (d - 18) * 0.22 : 18 + (to - 18) * 0.22 + (d - to));
 
 /** Mép nước (z) theo x: dương là nước lấn vào bờ. Mỗi kiểu địa hình một dáng bờ riêng. */
 export function analyticHeight(biome: string, x: number, z: number, seed: number, maxDepth: number, shape: TerrainShape = NO_SHAPE): number {
@@ -45,7 +47,7 @@ export function analyticHeight(biome: string, x: number, z: number, seed: number
 }
 const NO_SHAPE: TerrainShape = {};
 function baseHeight(biome: string, x: number, z: number, seed: number, maxDepth: number, shape: TerrainShape): number {
-  const rel = shape.relief ?? 1;
+  const rel = shape.relief ?? 1, reach = biome === 'AlpineMountainStream' ? 95 : (shape.land ?? LAND) - 5, inland = (d: number) => strip(d, reach);
   const s = seed * 0.017;
   const n = (fbm(x * 0.045 + s, z * 0.045 - s, 4) - 0.47) * 2;
   const fine = (fbm(x * 0.31 + s, z * 0.31, 3) - 0.44) * 0.5;
@@ -98,13 +100,14 @@ function baseHeight(biome: string, x: number, z: number, seed: number, maxDepth:
   // Hồ, sông, đầm: bờ lượn, bãi thoải, thềm rồi tụt sâu, bờ bên kia có đồi
   const flat = biome === 'MangroveEstuary' || biome === 'SEAsiaMekong';
   const shore = Math.sin(x * 0.05 + s) * 4.6 + Math.cos(x * 0.105 - s) * 2.2 + n * 2.2, d = z - shore;
-  let h: number;
+  let h = 0;
   if (d < 0) h = Math.min(30, inland(-d) * (flat ? 0.085 : 0.12) + Math.pow(Math.max(0, inland(-d) - 18), 1.3) * (flat ? 0.05 : 0.13)) + n * Math.min(1.5, -d * 0.07) + fine * Math.min(1, -d * 0.25);
-  else {
+  if (d < 0 && shape.plain) h += (shape.plain - h) * sm(13, 26, -d) * (1 - sm(reach - 4, reach + 24, -d)); // san nền cho xóm làng
+  if (d >= 0) {
     const shelf = d * 0.13 * (1 - sm(8, 16, d)) + 1.5 * sm(5, 15, d);
     h = -(shelf + sm(12, 46, d) * (maxDepth - 1.5) * (0.75 + 0.35 * noise2(x * 0.03 + s, z * 0.03))) + fine * 0.7 * sm(0.5, 5, d);
   }
-  const W = shape.width ?? 182, wob = Math.min(1, W / 182), far = z - (W + wob * (22 * Math.sin(x * 0.013 + s) + 14 * n)), side = Math.abs(x) - (Math.max(325, W * 0.85) + 20 * Math.sin(z * 0.02 + s));
+  const W = shape.width ?? 182, wob = Math.min(1, W / 182), far = z - (W + wob * (22 * Math.sin(x * 0.013 + s) + 14 * n)), side = Math.abs(x) - (Math.max(325, (shape.half ?? 300) + 25, W * 0.85) + 20 * Math.sin(z * 0.02 + s));
   const rise = Math.max(far, side);
   const hill = rise > 0 ? Math.min(60 * Math.max(1, rel), rise * 0.2 * Math.min(1, rel) + rel * Math.pow(rise, 1.15) * (flat ? 0.05 : 0.16) * (0.5 + noise2(x * 0.012, z * 0.012 + s))) : rise * 0.16;
   return rise > -70 ? Math.max(h, hill) : h;
@@ -260,11 +263,13 @@ function groundMaterial(set: GroundSet, tex: (n: string) => GroundTex): THREE.Me
         col *= invW; nn *= invW; gAo = aoSum * invW; gRough = rghSum * invW;
         // Mép nước ướt: tối màu hơn, bóng phản chiếu bầu trời thực tế
         float wet = smoothstep(0.42, 0.02, vP.y);
-        float puddle = wet * smoothstep(0.45, 0.78, tN(vP.xz * 0.65));
+        // Mưa: đất sậm lại, chỗ trũng và phẳng đọng thành vũng soi được trời
+        float pool = WX.y * smoothstep(0.52, 0.66, tN(vP.xz * 0.32) * 0.7 + tN(vP.xz * 1.1) * 0.3) * smoothstep(0.93, 0.985, normalize(vGN).y);
+        float puddle = max(wet * smoothstep(0.45, 0.78, tN(vP.xz * 0.65)), pool);
         float microAo = mix(0.66, 1.04, gAo);
         diffuseColor.rgb = col * microAo * mix(0.80, 1.14, macro) * mix(1.0, 0.56, wet);
         gNrm = mix(nn, vec3(0.0, 0.0, 1.0), puddle * 0.65);
-        gRough = mix(gRough, mix(0.26, 0.11, puddle), wet);`)
+        gRough = mix(gRough, mix(0.26, 0.11, puddle), max(wet, pool)); diffuseColor.rgb *= 1.0 - 0.42 * pool * (1.0 - wet);`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gRough, 0.10, 0.98);')
       .replace('#include <normal_fragment_maps>', `
         vec3 wn = normalize(vGN); vec3 tx = normalize(vec3(1,0,0) - wn*wn.x), tz = cross(tx, wn);

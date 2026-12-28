@@ -7,15 +7,10 @@ import type { RealisticAssetManager } from '../assets/assetManager';
 import type { FishBatch } from '../fish/fishMesh';
 import type { HideSpot } from '../world/zones';
 import { Humanoid } from './humanoid';
+import type { CharacterPresetId } from './characters';
 
 export type CameraRigState = 'CR_Exploration' | 'CR_StealthSight' | 'CR_CastAimOTS' | 'CR_DynamicFight' | 'CR_UnderwaterCam' | 'CR_Showcase';
 
-export type CharacterPresetId = 'angler_m' | 'angler_f' | 'angler_w';
-export const CHARACTER_PRESETS: Array<{ id: CharacterPresetId; label: string; desc: string }> = [
-  { id: 'angler_m', label: 'Chú Tư', desc: 'Áo gi-lê câu cá, tay nghề lâu năm' },
-  { id: 'angler_f', label: 'Lam', desc: 'Áo khoác nâu, nhanh nhẹn' },
-  { id: 'angler_w', label: 'Bảy Gỗ', desc: 'Sơ mi bò, thợ mộc mê câu' }
-];
 
 export interface MouseState { lmbDown: boolean; lmbHeld: boolean; lmbUp: boolean; rmbDown: boolean; rmbHeld: boolean }
 
@@ -84,6 +79,10 @@ export class NarakaAnglerController {
   public fx: PerkFx = NO_PERKS;
   /** Vừa quẳng bao cá: nhẹ người, chạy nhanh hơn trong chốc lát. */
   public boostT = 0;
+  /** Chạy nhanh hơn bao nhiêu trong lúc còn boostT. */
+  public boostK = 1.1;
+  /** 0..1, đang mưa to cỡ nào; dân đi mưa thì chạy nhanh hơn. */
+  public rain01 = 0;
   /** Bị níu áo: không cử động được. */
   public frozen = false;
   /** Cảnh giằng co: hướng muốn chạy, bên đặt máy quay, và lực giật còn dư sau mỗi cú đập E. */
@@ -156,12 +155,15 @@ export class NarakaAnglerController {
     if (!gltf || token !== this.loadToken) return;
     this.human?.dispose();
     this.human = new Humanoid(gltf);
+    if (id !== this.activeCharacterId) this.assets.dropPerson(this.activeCharacterId);
     this.activeCharacterId = id;
     this.root.add(this.human.root);
     this.human.play('idle', 1, 0);
   }
 
   public get humanoid() { return this.human; }
+  /** Màn hình mở đầu chưa cầm cần, giấu hết đồ câu đi. */
+  public showGear(on: boolean) { this.rodMesh.visible = this.rodButtAnchor.visible = this.line.visible = this.lureRoot.visible = on; }
 
   public resetPosition() {
     this.root.position.copy(this.world.spawnPoint);
@@ -362,7 +364,7 @@ export class NarakaAnglerController {
     if (this.frozen) { this.velocity = { x: 0, z: 0 }; this.animate(dt, 0); this.updateRod(dt, mouse); this.tickCamera(dt, look, false); return; }
     if (this.hidden) { this.tickHidden(dt, keys, look); this.updateRod(dt, mouse); return; }
     if (this.skiff) { this.tickSkiff(dt, keys, pressed, look, mouse, sunElevDeg); return; }
-    this.boostT = Math.max(0, this.boostT - dt);
+    this.boostT = Math.max(0, this.boostT - dt); if (this.boostT <= 0) this.boostK = 1.1;
     const phase0 = this.physics.phase;
     const fighting = phase0 === 'FishHooked';
     const moveF = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
@@ -424,7 +426,7 @@ export class NarakaAnglerController {
     } else {
       if (this.stamina <= 1) this.exhausted = true; else if (this.stamina > 33) this.exhausted = false;
       const sprint = sprintHeld && moving && !this.isCrouching && !fighting, load = 1 - Math.min(0.26, this.carryKg / 170) * this.fx.load;
-      const max = this.swimming ? (sprint && !this.exhausted ? 2.1 : 1.6) : this.isCrouching ? 1.7 : sprint ? (this.exhausted ? 4.3 : 6.4) * this.fx.run * load * (this.boostT > 0 ? 1.1 : 1) : 3.1;
+      const max = this.swimming ? (sprint && !this.exhausted ? 2.1 : 1.6) * (this.fx.trait.swim ?? 1) : this.isCrouching ? 1.7 : sprint ? (this.exhausted ? 4.3 : 6.4) * this.fx.run * load * (this.boostT > 0 ? this.boostK : 1) * (this.fx.trait.rain ? 1 + 0.08 * this.rain01 : 1) : 3.1;
       speed = move.length() * max * (fighting ? 0.45 : this.physics.phase === 'ChargingCast' ? 0.4 : 1) * (this.root.position.y < -0.05 && !this.swimming ? 0.6 : 1);
       if (moving) vel.copy(move).normalize().multiplyScalar(speed);
     }
@@ -450,7 +452,7 @@ export class NarakaAnglerController {
   /** Trong chỗ nấp: không thấy người, chỉ xoay máy nhìn quanh. Giữ Space để nín thở. */
   private tickHidden(dt: number, keys: Set<string>, look: { x: number; y: number }) {
     this.velocity = { x: 0, z: 0 }; this.hush = keys.has('Space') && Math.abs(look.x) + Math.abs(look.y) < 60;
-    this.stamina = Math.min(100, this.stamina + 16 * dt); if (this.stamina > 33) this.exhausted = false;
+    this.stamina = Math.min(100, this.stamina + 16 * (this.fx.trait.regen ?? 1) * dt); if (this.stamina > 33) this.exhausted = false;
     this.noiseRadiusM = damp(this.noiseRadiusM, 0.4, 7, dt); this.shadow01 = damp(this.shadow01, 0.1, 6, dt); this.surfaceLabel = 'Đang nấp';
     this.tickCamera(dt, look, false);
   }
@@ -464,10 +466,10 @@ export class NarakaAnglerController {
     const f = idle ? (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 0.5 : 0) : 0, turn = idle ? (keys.has('KeyA') ? 1 : 0) - (keys.has('KeyD') ? 1 : 0) : 0;
     this.physics.fightLean = this.physics.phase === 'FishHooked' ? (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) : 0;
     const fast = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && f > 0 && this.stamina > 2;
-    b.v += (f * (fast ? 5.5 : 4) - b.v) * (1 - Math.exp(-(f ? 0.9 : 0.6) * dt)); b.ry += turn * dt * (0.55 + Math.min(1, Math.abs(b.v) * 0.3) * 0.5);
+    const oar = this.fx.trait.skiff ?? 1; b.v += (f * (fast ? 5.5 : 4) * oar - b.v) * (1 - Math.exp(-(f ? 0.9 : 0.6) * dt)); b.ry += turn * dt * (0.55 + Math.min(1, Math.abs(b.v) * 0.3) * 0.5);
     const nx = b.x + Math.sin(b.ry) * b.v * dt, nz = b.z + Math.cos(b.ry) * b.v * dt, q = this.world.walkBounds;
     if (nx > q.minX && nx < q.maxX && nz > q.minZ && nz < q.maxZ && this.world.sampleTerrainHeight(nx + Math.sin(b.ry) * 1.4, nz + Math.cos(b.ry) * 1.4) < -0.4 && !(this.hullHits(nx, nz, b) && !this.hullHits(b.x, b.z, b))) { this.velocity = { x: (nx - b.x) / dt, z: (nz - b.z) / dt }; b.x = nx; b.z = nz; } else { b.v *= 0.4; this.velocity = { x: 0, z: 0 }; }
-    this.stamina = THREE.MathUtils.clamp(this.stamina + (fast ? -7 : 13) * dt, 0, 100); if (this.stamina > 33) this.exhausted = false;
+    this.stamina = THREE.MathUtils.clamp(this.stamina + (fast ? (oar > 1 ? 0 : -7) : 13) * dt, 0, 100); if (this.stamina > 33) this.exhausted = false;
     const wave = this.world.waveHeight(b.x, b.z);
     b.obj.position.set(b.x, wave + 0.04, b.z); b.obj.rotation.set(-b.v * 0.008, b.ry, turn * 0.03);
     this.root.position.set(b.x - Math.sin(b.ry) * 0.35, wave + 0.16, b.z - Math.cos(b.ry) * 0.35);
@@ -526,6 +528,14 @@ export class NarakaAnglerController {
     } else if (p.phase === 'FishHooked') p.setRetrieveInput(reel, false, mouse.rmbHeld);
   }
 
+  /** Vật mảnh như hàng rào: thân người chạm trước khi chân tới, nên phải đu lên ngang đỉnh rồi mới bước qua. */
+  private vault(dt: number, vel: THREE.Vector3, keys: Set<string>): boolean {
+    if (!keys.has('Space')) return false; const pos = this.root.position, L = Math.hypot(vel.x, vel.z); if (L < 0.5) return false;
+    let top = -Infinity; for (const d of [0.25, 0.4, 0.55]) { const x = pos.x + (vel.x / L) * d, z = pos.z + (vel.z / L) * d, t = this.world.footing(x, z, pos.y); if (t < pos.y + 2.01) top = Math.max(top, t); else return false; }
+    if (top <= pos.y + 0.02 || this.world.bumps(pos.x + (vel.x / L) * 0.4, pos.z + (vel.z / L) * 0.4, top)) return false;
+    this.isClimbing = true; this.velY = 0; pos.y = Math.min(top, pos.y + (this.fx.trait.vault ? 10 : 5) * dt); return true;
+  }
+
   private move(dt: number, vel: THREE.Vector3, keys: Set<string>) {
     const pos = this.root.position;
     this.isClimbing = false;
@@ -539,7 +549,7 @@ export class NarakaAnglerController {
       if (up <= 2.0 && (keys.has('Space') || !this.grounded)) {
         this.isClimbing = true;
         pos.x = nx; pos.z = nz;
-        pos.y = Math.min(surf, pos.y + 5 * dt);
+        pos.y = Math.min(surf, pos.y + (this.fx.trait.vault ? 10 : 5) * dt);
         this.velY = 0;
         return true;
       }
@@ -547,7 +557,7 @@ export class NarakaAnglerController {
     };
     const b = this.world.walkBounds;
     const nx = THREE.MathUtils.clamp(pos.x + vel.x * dt, b.minX, b.maxX), nz = THREE.MathUtils.clamp(pos.z + vel.z * dt, b.minZ, b.maxZ);
-    if (vel.lengthSq() > 0 && !tryStep(nx, nz) && !tryStep(nx, pos.z)) tryStep(pos.x, nz);
+    if (vel.lengthSq() > 0 && !tryStep(nx, nz) && !this.vault(dt, vel, keys) && !tryStep(nx, pos.z)) tryStep(pos.x, nz);
     const foot = this.world.footing(pos.x, pos.z, pos.y, STEP), ground = foot < Infinity ? foot : pos.y; // vật cao quá tầm lưới: đứng yên trên đó
     if (ground < -1.0 && pos.y < -0.6 && !this.world.layout.small) { this.startSwim(); return; }
     if (!this.isClimbing) {
@@ -569,13 +579,13 @@ export class NarakaAnglerController {
     const wading = y < 0.02;
     this.surfaceLabel = this.swimming ? (this.diving ? 'Lặn' : 'Bơi') : wading ? 'Lội nước' : this.world.surfaceNameAt(this.root.position.x, this.root.position.z);
     let drain = 0;
-    if (this.swimming) drain += (sprint ? 9 : speed > 0.2 ? 3.2 : 1.2) * (this.coldWater ? 2 : 1);
+    if (this.swimming) drain += (sprint ? 9 : speed > 0.2 ? 3.2 : 1.2) * (this.coldWater && !this.fx.trait.warm ? 2 : 1);
     if (sprint && !this.isCrouching && !this.exhausted && speed > 4) drain += 9.5 * (this.boostT > 0 ? 0.6 : 1);
-    if (this.isClimbing) drain += 18;
+    if (this.isClimbing && !this.fx.trait.vault) drain += 18;
     if (hookedKg > 20 && this.physics.lineTensionKg > 4) drain += Math.min(14, this.physics.lineTensionKg * 0.5);
     if (drain > 0) { this.stamina = Math.max(0, this.stamina - drain * this.fx.drain * dt); this.regenDelay = 0.75; }
     else if (this.regenDelay > 0) this.regenDelay -= dt;
-    else this.stamina = Math.min(100, this.stamina + (this.isCrouching ? 20 : this.exhausted && speed > 3.4 ? 6 : 15) * dt);
+    else this.stamina = Math.min(100, this.stamina + (this.isCrouching ? 20 : this.exhausted && speed > 3.4 ? 6 : 15) * (this.fx.trait.regen ?? 1) * dt);
     const stance = this.isCrouching ? 0.35 : sprint ? 1.5 : 1;
     this.noiseRadiusM = damp(this.noiseRadiusM, THREE.MathUtils.clamp((0.8 + speed * 2) * (wading ? 1.9 : 1.2) * stance * this.fx.noise, 0.6, 24), 7, dt);
     if (this.swimming) this.noiseRadiusM = this.diving ? 0.4 : 2 + speed * 3;

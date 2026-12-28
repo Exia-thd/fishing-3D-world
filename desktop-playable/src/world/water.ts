@@ -97,6 +97,11 @@ export class Water {
           float depth = inside > 0.5 ? max(-texture2D(uDepth, duv).r + vH * 0.03, 0.0) : 12.0;
           float gust = smoothstep(0.35, 0.75, airNoise(vW.xz * 0.035 + uTime * 0.05));
           vec3 N = normalize(vN + vec3(rip.x, 0.0, rip.y) * uRough * mix(0.55, 1.15, gust) * mix(0.5, 1.0, smoothstep(0.0, 1.5, depth)));
+          if (WX.x > 0.02 && dist < 60.0) { // hạt mưa rơi: vòng tròn nhỏ nở ra rồi tắt, mỗi ô một nhịp riêng
+            vec2 q = vW.xz * 2.6, id = floor(q); vec2 o = vec2(0.0);
+            for (int i = 0; i < 2; i++) { vec2 c2 = id + float(i) * 57.0; float r = airHash(c2), t = fract(uTime * (1.1 + r) + r * 7.0); vec2 f = fract(q + float(i) * 0.5) - 0.5 - (vec2(airHash(c2 + 3.0), airHash(c2 + 9.0)) - 0.5) * 0.5; float d = length(f); o += f / max(d, 0.02) * sin((d - t * 0.42) * 46.0) * smoothstep(0.09, 0.0, abs(d - t * 0.42)) * (1.0 - t); }
+            N = normalize(N + vec3(o.x, 0.0, o.y) * 0.55 * WX.x * smoothstep(60.0, 12.0, dist));
+          }
           if (cameraPosition.y < vW.y) {
             float up = clamp(dot(-V, vec3(0, 1, 0)), 0.0, 1.0);
             vec3 win = skyColor(normalize(vec3(-V.x, max(-V.y, 0.1), -V.z) + N * 0.3), 3, 0.0);

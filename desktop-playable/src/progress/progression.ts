@@ -1,6 +1,7 @@
 import type { MapManifestRecord } from '../data/dataLoader';
 import type { CatchRecord } from '../ecosystem/ecosystem';
 import { bodyOf } from '../fish/fishBodies';
+import { Character, characterOf, CHARACTERS, ownsCharacter } from '../character/characters';
 import type { QuestState, SaveData, SaveStore } from '../save/saveStore';
 import { BASE_PRICE, LURE_SHOP, MAX_TIER, requiredLevel, UpgradeKind, upgradePrice } from './catalog';
 
@@ -55,7 +56,20 @@ export class Progression {
   public get state(): SaveData { return this.store.data; }
 
   public get difficulty(): Difficulty { return difficultyOf(this.state); }
-  public get fx(): PerkFx { return perkFx(this.state.perks); }
+  public get fx(): PerkFx { return perkFx(this.state.perks, this.state.settings.character); }
+  public get character(): Character { return characterOf(this.state.settings.character); }
+  public onUnlock?: (c: Character) => void;
+  public owns(id: string) { return ownsCharacter(this.state, id); }
+  /** Đếm một việc đã làm rồi xem có mở thêm ai không. */
+  public count(k: string, n = 1) { this.state.stats[k] = (this.state.stats[k] ?? 0) + n; this.checkUnlocks(); this.store.touch(); }
+  public checkUnlocks() {
+    for (const c of CHARACTERS) if (c.unlock.kind === 'deed' && !this.owns(c.id) && c.unlock.now(this.state) >= c.unlock.target) { this.state.unlocked.push(c.id); this.store.touch(); this.onUnlock?.(c); }
+  }
+  public buyCharacter(id: string): boolean {
+    const s = this.state, c = CHARACTERS.find(q => q.id === id);
+    if (!c || c.unlock.kind !== 'buy' || this.owns(id) || s.level < c.unlock.level || s.cashVnd < c.unlock.price) return false;
+    s.cashVnd -= c.unlock.price; s.unlocked.push(c.id); this.store.touch(); return true;
+  }
   /** Giỏ còn cá thì chưa đổi được, kẻo câu ở mức dễ rồi bán giá mức khó. Đang giữa đêm thì chỉ tiêu chỉ có thể tăng. */
   public setDifficulty(d: number): boolean {
     const s = this.state; if (s.basket.length || s.penalty || d === s.settings.difficulty) return false;
@@ -103,6 +117,7 @@ export class Progression {
     if (bodyOf(rec.species) === 'catfish') this.advance('catfish');
     if (!this.sessionSpecies.has(id)) { this.sessionSpecies.add(id); this.advance('species'); }
     if (!this.sessionMaps.has(mapId)) { this.sessionMaps.add(mapId); this.advance('explore'); }
+    this.checkUnlocks();
     this.store.touch();
     return { valueVnd: Progression.valueOf(rec), isNewSpecies: !old, isRecord, prevBestKg: old?.bestKg ?? 0 };
   }
@@ -115,6 +130,7 @@ export class Progression {
     const xp = Math.round(50 + 22 * Math.sqrt(rec.weightKg));
     this.addXp(xp);
     this.advance('release');
+    this.count('freed');
     this.store.touch();
     return xp;
   }
@@ -142,11 +158,12 @@ export class Progression {
   public escaped(): number {
     this.addXp(80);
     this.advance('escape');
+    this.count('esc');
     this.store.touch();
     return 80;
   }
   /** Giỏ nhẹ và chưa xin lần nào trong đêm thì còn xin tha được. */
-  public get canBeg() { return this.basketKg < 5 && !this.state.night.begged; }
+  public get canBeg() { return !!this.fx.trait.alwaysBeg || (this.basketKg < 5 && !this.state.night.begged); }
 
   // ───── Độ nóng và hốc giấu cá ─────
   public heatOf(mapId: string) { return this.state.heat[mapId] ?? 0; }
@@ -168,7 +185,7 @@ export class Progression {
     g.active = false; g.delivered = 0;
     for (const k of Object.keys(s.heat)) this.addHeat(k, -1);
     const added = ok ? 0 : Math.round(short * 1.2 / 1000) * 1000;
-    if (ok) { s.misses = 0; this.addXp(150); } else { s.debt += added; s.misses++; }
+    if (ok) { s.misses = 0; this.addXp(150); this.count('nights'); } else { s.debt += added; s.misses++; }
     if (s.misses >= 2 && s.heldSlot < 0) { const u = s.upgrades, score = (i: number) => (u.rod[i] + u.reel[i] + u.line[i]) * 1e9 + BASE_PRICE[i]; s.heldSlot = [0, 1, 2, 3].reduce((a, i) => (score(i) > score(a) ? i : a), 0); }
     if (s.misses >= 3) s.penalty = 'choose';
     this.store.touch();
@@ -185,6 +202,7 @@ export class Progression {
   public visitMap(mapId: string) {
     if (!this.state.visitedMaps.includes(mapId)) this.state.visitedMaps.push(mapId);
     this.state.lastMapId = mapId;
+    this.checkUnlocks();
     this.store.touch();
   }
   public canVisit(map: MapManifestRecord, all: MapManifestRecord[]) {

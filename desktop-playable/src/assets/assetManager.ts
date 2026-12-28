@@ -5,6 +5,7 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { fishModelOf, hasFishModel, registerFishModel, releaseFishModels } from '../fish/fishMesh';
 import { bodyOf } from '../fish/fishBodies';
 import type { SpeciesRecord } from '../data/dataLoader';
+import type { CharacterPresetId } from '../character/characters';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 /** Chỉ còn tài nguyên có giấy phép rõ ràng; mỗi mục khớp một dòng trong ASSET_LICENSES.csv. */
@@ -21,7 +22,7 @@ export const PROPS: Record<string, string> = {
   coral_reef: SF('coral_game_6k'),
   tacklebox: SF('tacklebox'), vietboat: SF('vietboat'), oldboat: SF('oldboat'), stilthouse: SF('stilthouse'), lotus: SF('lotus')
 };
-export type PersonId = 'angler_m' | 'angler_f' | 'angler_w' | 'guard';
+export type PersonId = CharacterPresetId | 'guard';
 
 interface Entry { gltf: GLTF; size: THREE.Vector3; template: THREE.Group }
 export interface PropClone { obj: THREE.Object3D; halfW: number; halfD: number; height: number }
@@ -113,8 +114,15 @@ export class RealisticAssetManager {
 
   public loadPerson(id: PersonId): Promise<GLTF | null> {
     let p = this.people.get(id);
-    if (!p) this.people.set(id, (p = this.loader.loadAsync(`${ROOT}models/people/${id}.glb`).catch(e => { console.warn('[Assets] không nạp được nhân vật', id, e); return null; })));
+    const get = () => this.loader.loadAsync(`${ROOT}models/people/${id}.glb`);
+    if (!p) this.people.set(id, (p = get().catch(get).catch(e => { console.warn('[Assets] không nạp được nhân vật', id, e); return null; })));
     return p;
+  }
+
+  /** Đổi sang người khác thì trả lại bộ nhớ của người cũ: hai mươi mấy người mà giữ hết thì card 3 GB không chịu nổi. */
+  public dropPerson(id: PersonId) {
+    const p = this.people.get(id); if (!p) return; this.people.delete(id);
+    void p.then(g => g?.scene.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose(); for (const q of [m.material].flat()) { for (const v of Object.values(q)) if (v instanceof THREE.Texture) v.dispose(); q.dispose(); } }));
   }
 
   /** Bộ ảnh màu + pháp tuyến + ARM (AO/Roughness/Metallic) lặp vô hạn. */

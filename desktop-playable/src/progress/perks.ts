@@ -1,4 +1,6 @@
 import type { SaveData } from '../save/saveStore';
+import { characterOf } from '../character/characters';
+import type { Trait } from '../character/characters';
 
 /** Một mức khó. Càng khó thì đông người gác, tinh mắt, dai hơn, nhưng cá trộm được giá hơn. */
 export interface Difficulty {
@@ -38,13 +40,13 @@ const PRICE = [500000, 1100000, 2200000, 4000000, 7000000], LEVEL = [1, 2, 4, 6,
 export const perkPrice = (tier: number) => PRICE[Math.min(4, tier)];
 export const perkLevel = (tier: number) => LEVEL[Math.min(4, tier)];
 
-/** Tác dụng gộp của mọi món đã mua; mọi hệ số bằng 1 (hoặc 0) khi chưa mua gì. */
-export interface PerkFx { run: number; drain: number; noise: number; sight: number; breath: number; hush: number; load: number; mash: number; frees: number; intel: number; sell: number; fine: number }
-export function perkFx(p: Partial<Record<string, number>>): PerkFx {
-  const t = (id: PerkId) => p[id] ?? 0;
+/** Tác dụng gộp của mọi món đã mua và kỹ năng có sẵn của nhân vật; mọi hệ số bằng 1 (hoặc 0) khi chưa mua gì. */
+export interface PerkFx { run: number; drain: number; noise: number; sight: number; breath: number; hush: number; load: number; mash: number; frees: number; intel: number; sell: number; fine: number; /** Kỹ năng có sẵn của nhân vật đang chơi. */ trait: Trait }
+export function perkFx(p: Partial<Record<string, number>>, who = ''): PerkFx {
+  const t = (id: PerkId) => p[id] ?? 0, q: Trait = (who && characterOf(who).trait) || {};
   return {
-    run: 1 + 0.015 * t('chay'), drain: 1 - 0.07 * t('ben'), noise: 1 - 0.1 * t('em'), sight: 1 - 0.04 * t('ao'), breath: 1 + 0.2 * t('phoi'), hush: 1 + 0.25 * t('phoi'),
-    load: 1 - 0.16 * t('balo'), mash: mashOf(t('tay')), frees: t('tay') >= 4 ? 2 : 1, intel: t('tai'), sell: 1 + 0.04 * t('mieng'), fine: 1 - 0.12 * t('mieng')
+    run: 1 + 0.015 * t('chay'), drain: 1 - 0.07 * t('ben'), noise: (1 - 0.1 * t('em')) * (q.noise ?? 1), sight: 1 - 0.04 * t('ao'), breath: (1 + 0.2 * t('phoi')) * (q.breath ?? 1), hush: 1 + 0.25 * t('phoi'),
+    load: (1 - 0.16 * t('balo')) * (q.load ?? 1), mash: mashOf(t('tay')), frees: t('tay') >= 4 ? 2 : 1, intel: t('tai'), sell: 1 + 0.04 * t('mieng') + (q.sell ?? 0), fine: (1 - 0.12 * t('mieng')) * (q.fine ?? 1), trait: q
   };
 }
 export const NO_PERKS = perkFx({});

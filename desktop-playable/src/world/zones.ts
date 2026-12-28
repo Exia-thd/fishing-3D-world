@@ -32,6 +32,8 @@ interface ZoneHost {
   solid(x: number, z: number, r: number, y0: number, y1: number, soft?: boolean): void;
   plat(x: number, z: number, w: number, d: number, topY: number, ry: number): void;
   wall(x: number, z: number, w: number, d: number, ry: number, y0: number, y1: number): void;
+  /** Nền đường, trong nhà: đi được nhưng không đặt gì lên. */
+  paved(x: number, z: number): boolean;
   keep(x: number, z: number, r: number): void; tufts(items: Placement[]): void; snag(x: number, y: number, z: number): void;
 }
 
@@ -95,9 +97,9 @@ export function buildZones(h: ZoneHost): Layout {
   for (let k = 0; k < reach.length; k++) if (reach[k] >= 0) land.push(k);
   const used: [number, number, number][] = [];
   const spare = (x: number, z: number, r: number) => {
-    if (Math.hypot(x - S.x, z - S.z) < 8 + r || used.some(u => Math.hypot(u[0] - x, u[1] - z) < u[2] + r)) return false;
+    if (h.paved(x, z) || Math.hypot(x - S.x, z - S.z) < 8 + r || used.some(u => Math.hypot(u[0] - x, u[1] - z) < u[2] + r)) return false;
     const y = h.ground(x, z);
-    for (let a = 0; a < 8; a++) { const q = a * 0.785, px = x + Math.cos(q) * r, pz = z + Math.sin(q) * r, g = h.ground(px, pz); if (Math.abs(g - y) > 0.3 + r * 0.42 || h.blocked(px, pz, g) || h.surface(px, pz) > g + 0.3) return false; }
+    for (let a = 0; a < 8; a++) { const q = a * 0.785, px = x + Math.cos(q) * r, pz = z + Math.sin(q) * r, g = h.ground(px, pz); if (h.paved(px, pz) || Math.abs(g - y) > 0.3 + r * 0.42 || h.blocked(px, pz, g) || h.surface(px, pz) > g + 0.3) return false; }
     return !h.blocked(x, z, y);
   };
   const take = (x: number, z: number, r: number) => { used.push([x, z, r]); h.keep(x, z, r); };
@@ -177,7 +179,7 @@ export function buildZones(h: ZoneHost): Layout {
     }
   });
   // ── Rải chỗ nấp cho kín: đứng câu ở đâu cũng có một chỗ gần đó
-  const want = Math.max(10, Math.min(34, Math.round(land.length / 170)));
+  const want = Math.max(10, Math.min(46, Math.round(land.length / 170)));
   for (let i = 0; i < want * 2 && hides.length < want + 8; i++) {
     const shore = i % 3 !== 2, p = choose((_, k) => (shore ? sea[k] >= 1 && sea[k] <= 5 : sea[k] > 5), hides.length ? hides : [S], 26, plants && i % 2 === 0 ? 2.4 : 2.1);
     if (!p) continue;

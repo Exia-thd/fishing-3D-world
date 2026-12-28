@@ -4,12 +4,12 @@ import * as THREE from 'three';
  * Trời, sương và nước dùng chung một mảng uniform. Mảng được truyền theo tham chiếu vào mọi vật liệu có sương,
  * nên vật nằm dưới mặt nước tự tối và ngả màu đúng theo độ sâu của chính nó (cá nổi vẫn rõ dù đáy hồ rất sâu).
  */
-export const AIR = new Float32Array(8 * 4);
+export const AIR = new Float32Array(9 * 4);
 const set4 = (i: number, a: number, b: number, c: number, d: number) => { AIR[i * 4] = a; AIR[i * 4 + 1] = b; AIR[i * 4 + 2] = c; AIR[i * 4 + 3] = d; };
 set4(0, 0, 1, 0, 1);
 
 export const AIR_GLSL = /* glsl */`
-uniform vec4 uAir[8];
+uniform vec4 uAir[9];
 #define SUN_DIR uAir[0].xyz
 #define DAY uAir[0].w
 #define SUN_COL uAir[1].xyz
@@ -26,6 +26,7 @@ uniform vec4 uAir[8];
 #define FOG_START uAir[6].w
 #define FOG_DEEP uAir[7].w
 #define GLOW uAir[7].xyz
+#define WX uAir[8] // x mưa, y đất ướt, z sương, w chớp
 float airHash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float airNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(airHash(i), airHash(i+vec2(1,0)), f.x), mix(airHash(i+vec2(0,1)), airHash(i+vec2(1,1)), f.x), f.y); }
 vec3 hazeColor(vec3 d){
@@ -72,6 +73,7 @@ vec3 skyColor(vec3 d, int oct, float disc){
     vec3 shadowBase = mix(ZENITH * 0.62, HORIZON * 0.78, 0.52) * mix(0.76, 0.40, CLOUDS);
     vec3 sunTop = SUN_COL * 1.08 + HORIZON * 0.34;
     vec3 cloud = mix(shadowBase, sunTop, lit) + (SUN_COL * 0.75 + GLOW * 0.5) * silver * (0.25 + 0.75 * DAY);
+    cloud += WX.w * vec3(0.55, 0.65, 0.9) * (0.35 + 0.9 * n);
     c = mix(c, cloud, dens * smoothstep(0.0, 0.15, h) * mix(0.84, 0.96, CLOUDS));
     // Tầng 2: mây ti mỏng tầng cao (Cirrus)
     if (oct >= 5) {
@@ -81,6 +83,9 @@ vec3 skyColor(vec3 d, int oct, float disc){
       c = mix(c, cirCol, cir * 0.28 * smoothstep(0.05, 0.32, h) * (1.0 - dens * 0.7));
     }
   }
+  // Mưa và sương: mây kéo kín thành một tấm xám, không còn hở nắng hay sao
+  float shut = clamp(max(WX.x * 1.25, WX.z * 0.85), 0.0, 0.97);
+  if (shut > 0.01) { vec2 q = d.xz / (h + 0.22) * 0.9 + vec2(AIR_TIME * 0.012, AIR_TIME * 0.004); float m = airFbm(q, min(oct, 4)); vec3 lid = mix(HORIZON * 0.95, ZENITH * 1.25, smoothstep(0.0, 0.55, h)) * mix(0.72, 1.2, m) + WX.w * vec3(0.6, 0.7, 0.95) * (0.25 + 1.1 * m * m); c = mix(c, lid, shut); }
   return c;
 }
 `;
@@ -108,6 +113,13 @@ const FOG_APPLY = /* glsl */`
 #endif
 `;
 
+/** Trời mưa thì mọi mặt ngửa lên đều sậm và bóng hơn, không phải sửa từng vật liệu. */
+const WET_APPLY = /* glsl */`
+#ifdef USE_FOG
+if (WX.y > 0.01 && vAirW.y > 0.0) { float up = smoothstep(-0.15, 0.75, dot(normal, viewMatrix[1].xyz)) * WX.y; float dry = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)); diffuseColor.rgb *= 1.0 - 0.34 * up * (1.0 - 0.6 * smoothstep(0.5, 0.95, dry)); roughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.36), up * 0.75); }
+#endif
+`;
+
 let patched = false;
 /** Phải gọi trước khi biên dịch vật liệu đầu tiên. */
 export function installAtmosphere() {
@@ -119,12 +131,15 @@ export function installAtmosphere() {
   C.fog_pars_fragment = `#ifdef USE_FOG\n varying vec3 vAirW;\n${AIR_GLSL}\n#endif`;
   C.fog_fragment = '';
   C.opaque_fragment += FOG_APPLY;
+  C.lights_physical_fragment = WET_APPLY + C.lights_physical_fragment;
   for (const k of ['basic', 'lambert', 'phong', 'standard', 'physical', 'toon', 'points', 'dashed', 'sprite'] as const) {
     const lib = (THREE.ShaderLib as unknown as Record<string, { uniforms: Record<string, THREE.IUniform> }>)[k];
     if (lib) lib.uniforms.uAir = { value: AIR };
   }
 }
 
+export interface WeatherLook { rain: number; wet: number; fog: number; snow: number; flash: number }
+const FAIR: WeatherLook = { rain: 0, wet: 0, fog: 0, snow: 0, flash: 0 };
 export interface SkyMood { zenith: number; horizon: number; haze: number }
 const C = (h: number) => new THREE.Color(h);
 const lerp3 = (a: THREE.Color, b: THREE.Color, t: number) => a.clone().lerp(b, t);
@@ -196,15 +211,16 @@ export class Atmosphere {
     this.envKey = '';
   }
 
-  public update(elapsed: number, timeOfDay: number, elevDeg: number, cloud01: number, focus: THREE.Vector3) {
+  public update(elapsed: number, timeOfDay: number, elevDeg: number, cloud01: number, focus: THREE.Vector3, wx: WeatherLook = FAIR) {
     const el = THREE.MathUtils.degToRad(elevDeg), az = ((timeOfDay - 6) / 12) * Math.PI;
     this.sunDir.set(Math.cos(az) * Math.cos(el), Math.sin(el), 0.62 * Math.cos(el * 0.5)).normalize();
     const day = THREE.MathUtils.smoothstep(elevDeg, -7, 14), low = 1 - THREE.MathUtils.smoothstep(Math.abs(elevDeg - 1), 0, 20);
     const night = 1 - THREE.MathUtils.smoothstep(elevDeg, -11, 1);
     this.day01 = day; this.night01 = night;
 
-    const zen = lerp3(C(0x0b1630), lerp3(C(this.mood.zenith), C(0x4d6296), low * 0.5), day).lerp(C(0x7d8890).multiplyScalar(0.25 + 0.75 * day), cloud01 * 0.45 * day * (1 - low * 0.7));
-    const hor = lerp3(C(0x1b2a42), lerp3(C(this.mood.horizon), C(0xf2ae6c), low * 0.72), day).lerp(C(0xaeb6ba).multiplyScalar(0.2 + 0.7 * day), cloud01 * 0.4 * day * (1 - low * 0.7));
+    const gloom = Math.min(0.85, wx.rain * 0.72 + wx.snow * 0.25);
+    const zen = lerp3(C(0x0b1630), lerp3(C(this.mood.zenith), C(0x4d6296), low * 0.5), day).lerp(C(0x7d8890).multiplyScalar(0.25 + 0.75 * day), cloud01 * 0.45 * day * (1 - low * 0.7)).lerp(C(0x4a5359).multiplyScalar(0.12 + 0.88 * day), gloom);
+    const hor = lerp3(C(0x1b2a42), lerp3(C(this.mood.horizon), C(0xf2ae6c), low * 0.72), day).lerp(C(0xaeb6ba).multiplyScalar(0.2 + 0.7 * day), cloud01 * 0.4 * day * (1 - low * 0.7)).lerp(C(0x7d868a).multiplyScalar(0.1 + 0.9 * day), Math.max(gloom, wx.fog * 0.6 * day));
     const sunCol = lerp3(C(0xfff3df), C(0xff8a3c), low * 0.9).multiplyScalar(THREE.MathUtils.smoothstep(elevDeg, -3, 6));
     const glow = lerp3(C(0xfff0d0), C(0xff7a30), low).multiplyScalar((0.35 + low * 0.75) * THREE.MathUtils.smoothstep(elevDeg, -9, 3) * (1 - cloud01 * 0.45));
     const moon = new THREE.Vector3(-0.45, 0.62, 0.64).normalize();
@@ -213,29 +229,30 @@ export class Atmosphere {
     set4(2, zen.r, zen.g, zen.b, cloud01);
     // Vùng cố ý mù (sương từ 0.008) giữ nguyên; vùng thường thì sương lùi ra xa và mỏng đi.
     const thick = THREE.MathUtils.smoothstep(this.mood.haze, 0.0045, 0.008);
-    set4(3, hor.r, hor.g, hor.b, this.mood.haze * THREE.MathUtils.lerp(0.36, 0.5, thick) * (1 + cloud01 * 0.7));
+    set4(3, hor.r, hor.g, hor.b, this.mood.haze * THREE.MathUtils.lerp(0.36, 0.5, thick) * (1 + cloud01 * 0.7) + wx.rain * 0.0042 + wx.fog * 0.021 + wx.snow * 0.011);
     const lit = 0.07 + 0.93 * day * (1 - cloud01 * 0.3);
     set4(4, this.absorb.x, this.absorb.y, this.absorb.z, 1);
     set4(5, this.scatter.r * lit, this.scatter.g * lit, this.scatter.b * lit, night);
-    set4(6, moon.x, moon.y, moon.z, 55 * (1 - thick));
-    set4(7, glow.r, glow.g, glow.b, 1 - thick);
+    set4(6, moon.x, moon.y, moon.z, 55 * (1 - thick) * (1 - Math.min(1, wx.fog * 0.92 + wx.rain * 0.45 + wx.snow * 0.6)));
+    set4(8, wx.rain, wx.wet, wx.fog, wx.flash);
+    set4(7, glow.r, glow.g, glow.b, (1 - thick) * (1 - 0.7 * wx.fog));
 
     const useSun = elevDeg > -4;
     const dir = useSun ? this.sunDir.clone().setY(Math.max(this.sunDir.y, 0.12)).normalize() : moon;
     this.sun.color.copy(useSun ? sunCol : C(0x9fb8e8));
-    this.sun.intensity = useSun ? 4.9 * (1 - cloud01 * 0.62) * THREE.MathUtils.smoothstep(elevDeg, -4, 8) : 1.7 * night;
+    this.sun.intensity = useSun ? 4.9 * (1 - cloud01 * 0.62) * (1 - 0.72 * Math.max(wx.rain, wx.fog * 0.75, wx.snow * 0.5)) * THREE.MathUtils.smoothstep(elevDeg, -4, 8) : 1.7 * night * (1 - 0.6 * wx.rain);
     // Bám theo người chơi nhưng nhảy theo ô texel để bóng không rung.
     const mapRes = Math.max(1024, this.sun.shadow.mapSize.width);
     const step = (this.shadowSpan * 2) / mapRes * 6, fx = Math.round(focus.x / step) * step, fz = Math.round((focus.z + 10) / step) * step;
     this.sun.target.position.set(fx, focus.y, fz);
     this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 110);
     this.hemi.color.copy(zen).lerp(hor, 0.42);
-    this.hemi.intensity = 0.28 + 0.72 * night + 0.35 * low * (1 - night);
+    this.hemi.intensity = 0.28 + 0.72 * night + 0.35 * low * (1 - night) + 0.35 * wx.rain * day + wx.flash * 3.2;
     this.exposure = 1.02 + night * 0.68 + low * (1 - night) * 0.22;
     this.renderer.toneMappingExposure = this.exposure;
 
     // Ánh sáng môi trường chỉ nướng lại khi trời đổi đủ nhiều.
-    const key = [Math.round(elevDeg / (Math.abs(elevDeg) < 14 ? 2 : 6)), timeOfDay > 12, Math.round(cloud01 * 5), this.mood.horizon].join();
+    const key = [Math.round(elevDeg / (Math.abs(elevDeg) < 14 ? 2 : 6)), timeOfDay > 12, Math.round(cloud01 * 5), Math.round(gloom * 4), this.mood.horizon].join();
     if (key !== this.envKey) {
       this.envKey = key;
       const old = this.env;

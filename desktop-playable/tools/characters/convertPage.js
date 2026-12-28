@@ -43,12 +43,20 @@ async function tex(url, size, mime, srgb) {
   return out;
 }
 
-window.convert = async (src, files, dump) => {
+/** Lấy clip từ một nhân vật đã chuyển: góc xoay từng khớp giữ nguyên, độ nhún của hông co theo chiều cao hông người mới. */
+async function borrow(donor, fbx) {
+  const d = await new GLTFLoader().loadAsync('/__people/' + donor + '.glb'), a = d.scene.getObjectByName('Bip01_Pelvis'), b = fbx.getObjectByName('Bip01_Pelvis');
+  d.scene.updateMatrixWorld(true);
+  const y = o => o.getWorldPosition(new THREE.Vector3()).y, k = (y(b) * 0.01) / y(a);
+  for (const c of d.animations) for (const t of c.tracks) if (t.name === 'Bip01_Pelvis.position') for (let i = 0; i < t.values.length; i += 3) ['x', 'y', 'z'].forEach((e, n) => { t.values[i + n] = b.position[e] + (t.values[i + n] - a.position[e]) * k; });
+  return d.animations;
+}
+
+window.convert = async (src, files, donor) => {
   const mgr = new THREE.LoadingManager();
   mgr.addHandler(/\.tga$/i, { load: () => new THREE.Texture(), setPath() { return this; } });
   const fbx = await new FBXLoader(mgr).loadAsync(`/__rb/${src}__${src}.fbx`);
-  const ual = await new GLTFLoader().loadAsync('/__ual.glb');
-  fbx.updateMatrixWorld(true); ual.scene.updateMatrixWorld(true);
+  fbx.updateMatrixWorld(true);
 
   // 1. Vật liệu
   const mats = new Map();
@@ -76,6 +84,11 @@ window.convert = async (src, files, dump) => {
   skin.geometry.groups = groups;
   skin.name = 'body';
 
+  return pack(fbx, donor ? await borrow(donor, fbx) : await retarget(fbx));
+};
+
+async function retarget(fbx) {
+  const ual = await new GLTFLoader().loadAsync('/__ual.glb'); ual.scene.updateMatrixWorld(true);
   // 2. Chuyển hoạt ảnh theo chênh lệch xoay so với tư thế nghỉ, tính trong không gian thế giới
   const T = new Map(), Sx = new Map();
   fbx.traverse(o => { if (o.isBone && !T.has(o.name)) T.set(o.name, o); });
@@ -137,15 +150,17 @@ window.convert = async (src, files, dump) => {
   }
   for (const m of order) m.tb.quaternion.copy(restLocal.get(m.tb));
   hipT.position.copy(hipLocal);
+  return clips;
+}
 
+async function pack(fbx, clips) {
   const root = new THREE.Group();
   root.name = 'character';
   fbx.scale.multiplyScalar(0.01);
   root.add(fbx);
   root.updateMatrixWorld(true);
-  if (dump) { console.log('đỉnh', skin.geometry.attributes.position.count, 'tam giác', skin.geometry.index.count / 3, clips.map(c => c.name).join(' ')); }
   const buf = await new GLTFExporter().parseAsync(root, { binary: true, animations: clips, onlyVisible: false });
   let s = ''; const u8 = new Uint8Array(buf);
   for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode(...u8.subarray(i, i + 32768));
   return btoa(s);
-};
+}
