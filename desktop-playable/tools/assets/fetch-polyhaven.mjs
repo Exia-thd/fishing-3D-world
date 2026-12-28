@@ -42,7 +42,21 @@ async function model(id, want) {
 }
 async function texture(id) {
   const f = await api(id);
-  for (const [k, s] of [['Diffuse', 'diff'], ['nor_gl', 'nor']]) await get(f[k]['1k'].jpg.url, path.join(root, 'public/assets/tex', `${id}_${s}.jpg`));
+  const picks = [
+    ['Diffuse', 'diff', '2k'],
+    ['nor_gl', 'nor', '2k'],
+    ['arm', 'arm', '1k']
+  ];
+  for (const [k, s, res] of picks) {
+    const entry = f[k]?.[res]?.jpg ?? f[k]?.['1k']?.jpg;
+    if (!entry?.url) continue;
+    const out = path.join(root, 'public/assets/tex', `${id}_${s}.jpg`);
+    // Nâng cấp từ bản 1k cũ lên 2k nếu dung lượng nhỏ bất thường
+    if (res === '2k' && fs.existsSync(out) && fs.statSync(out).size < 1600000) {
+      fs.unlinkSync(out);
+    }
+    await get(entry.url, out);
+  }
 }
 const only = process.argv[3]?.split(','); // chỉ làm lại vài mô hình
 const jobs = [...Object.entries(MODELS).filter(([k]) => !only || only.includes(k)).map(([k, v]) => () => model(k, v)), ...(only ? [] : TEX.map(t => () => texture(t)))];

@@ -275,17 +275,17 @@ export class NarakaAnglerController {
   public get showingCatch() { return this.catchFish !== null; }
 
   private buildGear() {
-    const cork = new THREE.MeshStandardMaterial({ color: 0xb08a5a, roughness: 0.9 });
-    const carbon = new THREE.MeshStandardMaterial({ color: 0x1b2027, roughness: 0.38, metalness: 0.35 });
-    const metal = new THREE.MeshStandardMaterial({ color: 0xb9a06a, roughness: 0.3, metalness: 0.85 });
+    const cork = new THREE.MeshStandardMaterial({ color: 0xb68d5c, roughness: 0.86, metalness: 0.02 });
+    const carbon = new THREE.MeshStandardMaterial({ color: 0x181e26, roughness: 0.24, metalness: 0.55, envMapIntensity: 1.4 });
+    const metal = new THREE.MeshStandardMaterial({ color: 0xc8b07a, roughness: 0.22, metalness: 0.92, envMapIntensity: 1.5 });
     const cyl = (r0: number, r1: number, h: number, mat: THREE.Material, z: number) => {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, h, 12), mat);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, h, 14), mat);
       m.rotation.x = Math.PI / 2;
       m.position.z = z;
       m.castShadow = true;
       return m;
     };
-    this.rodHandle.add(cyl(0.014, 0.013, 0.2, cork, -0.16), cyl(0.011, 0.011, 0.12, carbon, 0), cyl(0.0125, 0.009, 0.16, cork, 0.15), cyl(0.017, 0.017, 0.02, carbon, -0.27));
+    this.rodHandle.add(cyl(0.014, 0.013, 0.2, cork, -0.16), cyl(0.011, 0.011, 0.12, carbon, 0), cyl(0.0125, 0.009, 0.16, cork, 0.15), cyl(0.017, 0.017, 0.02, metal, -0.27), cyl(0.0145, 0.0145, 0.014, metal, -0.055), cyl(0.0132, 0.0132, 0.014, metal, 0.065));
     // Máy câu đứng: chân bắt dưới cán, tay quay xoay quanh trục riêng.
     this.reelCrank.position.set(0, -0.095, 0.011);
     this.rodHandle.add(this.reelCrank);

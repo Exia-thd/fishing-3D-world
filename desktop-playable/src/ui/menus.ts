@@ -110,7 +110,8 @@ export class Menus {
     const s = this.h.prog.state.settings;
     const chk = (k: keyof SaveData['settings'], l: string) => `<label class="check"><input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}> ${l}</label>`;
     return `<section class="cols"><div><h3>Nhân vật</h3>${CHARACTER_PRESETS.map(c => `<div class="line"><div><b>${esc(c.label)}</b><small>${esc(c.desc)}</small></div><button data-a="char" data-v="${c.id}" class="${s.character === c.id ? 'act' : ''}">${s.character === c.id ? 'Đang chọn' : 'Chọn'}</button></div>`).join('')}</div>
-      <div><h3>Hình và tiếng</h3><label class="range">Góc nhìn <output>${s.fov}°</output><input type="range" min="50" max="95" value="${s.fov}" data-set="fov"></label>
+      <div><h3>Hình và tiếng</h3><div class="chips">${([['medium', 'Đồ hoạ: Vừa'], ['high', 'Đồ hoạ: Cao (GTA V)'], ['ultra', 'Đồ hoạ: Siêu thực']] as const).map(([v, l]) => `<button data-a="qual" data-v="${v}" class="${s.quality === v ? 'act' : ''}">${l}</button>`).join('')}</div>
+      <label class="range">Góc nhìn <output>${s.fov}°</output><input type="range" min="50" max="95" value="${s.fov}" data-set="fov"></label>
       <label class="range">Âm lượng <output>${Math.round(s.volume * 100)}%</output><input type="range" min="0" max="100" value="${Math.round(s.volume * 100)}" data-set="volume"></label>
       ${chk('reflections', 'Mặt nước phản chiếu cảnh vật (tắt đi nếu máy yếu)')}${chk('autoRes', 'Tự giảm độ nét khi khung hình tụt dưới 50')}
       <h3>Cách chơi</h3>${chk('holdToReel', 'Giữ chuột trái để thu dây (bỏ chọn: bấm để bật tắt)')}${chk('hintsAlways', 'Luôn hiện chỉ dẫn phím và bảng thông số (bỏ chọn: chỉ hiện mấy lần đầu)')}${chk('quickKeys', 'Bảng phím nhanh bên phải màn hình (phím H)')}${chk('juice', 'Khựng hình lúc đóng lưỡi, quay chậm khi cá lớn nhảy')}${chk('freeRoam', 'Đi tự do mọi bản đồ')}${chk('relaxed', 'Câu thong thả: không chỉ tiêu, không nợ, bị bắt chỉ mất cá')}<h3>Ghi công</h3><p class="note">Nhân vật: Microsoft Rocketbox (MIT). Hoạt ảnh: Quaternius (CC0). Đá, gỗ, vật liệu nền: Poly Haven (CC0). Trên Sketchfab, giấy phép CC BY 4.0, đã giảm lưới và nén ảnh: Fishing Supplies Set (FrodoUndead), Blue Fishing Lure (davidg.dev), Coral (rkuhlf), Barramundi fish (Beeapo), Sailfish (Mateus Schwaab), Blue Marlin (An Evil Sonic), Northern Pike (Nullified), mahi mahi (fishdohnfish1019name), Spinning Reel (SiBeRiEIIIkA), Fishing Tackle Box (Sebastian Webster), Viet Boat (jojo_kyduyen), Old Boat (donnichols), Stilt house in DenHung (Wang Sh D), Stylized Lotus Flower (Kigha). Cá lóc: ffish.asia / floraZia.com (CC0). Âm thanh từ Wikimedia Commons, đã cắt và cân âm lượng: ếch đêm (ElemePodcast, CC BY 4.0), chim rừng sáng sớm (DivyaCM, CC BY 4.0), sóng biển (Luftrum, CC BY 3.0), ve (Ngguls, CC0), sóng bờ, suối, tiếng quẫy nước (earthcalling, stephan, gradha, phạm vi công cộng).</p></div></section>`;
@@ -146,6 +147,13 @@ export class Menus {
         if (v && !p.state.ownedLures.includes(v)) { if (!p.buyLure(v)) break; this.h.coin(); }
         p.equipLure(this.slot, v); this.h.loadoutChanged(); break;
       case 'char': void this.h.setCharacter(v).then(() => this.render()); return;
+      case 'qual':
+        if (v === 'medium' || v === 'high' || v === 'ultra') {
+          p.state.settings.quality = v;
+          p.saveSettings();
+          this.h.settingsChanged();
+        }
+        break;
     }
     this.render();
   }

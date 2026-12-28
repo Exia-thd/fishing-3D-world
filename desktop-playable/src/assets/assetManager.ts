@@ -32,7 +32,7 @@ export class RealisticAssetManager {
   private props = new Map<string, Promise<Entry | null>>();
   private ready = new Map<string, Entry>();
   private people = new Map<PersonId, Promise<GLTF | null>>();
-  private ground = new Map<string, { map: THREE.Texture; normal: THREE.Texture }>();
+  private ground = new Map<string, { map: THREE.Texture; normal: THREE.Texture; arm: THREE.Texture }>();
   private pendingTex: Promise<unknown>[] = [];
 
   constructor(renderer: THREE.WebGLRenderer) {
@@ -117,8 +117,8 @@ export class RealisticAssetManager {
     return p;
   }
 
-  /** Cặp ảnh màu + pháp tuyến lặp vô hạn. */
-  public groundTexture(name: string): { map: THREE.Texture; normal: THREE.Texture } {
+  /** Bộ ảnh màu + pháp tuyến + ARM (AO/Roughness/Metallic) lặp vô hạn. */
+  public groundTexture(name: string): { map: THREE.Texture; normal: THREE.Texture; arm: THREE.Texture } {
     let t = this.ground.get(name);
     if (!t) {
       // Trả về ngay một texture rỗng để vật liệu gắn vào, dữ liệu nén chép vào sau khi tải xong.
@@ -132,14 +132,14 @@ export class RealisticAssetManager {
         }, () => console.warn('[Assets] thiếu ảnh', name, s)));
         return x;
       };
-      this.ground.set(name, (t = { map: load('diff'), normal: load('nor') }));
+      this.ground.set(name, (t = { map: load('diff'), normal: load('nor'), arm: load('arm') }));
     }
     return t;
   }
   /** Trả bộ nhớ GPU của mọi thứ dùng chung; bản trên RAM còn nguyên nên bản đồ sau cần gì sẽ tự nạp lại nấy. */
   public releaseGpu() {
     releaseFishModels();
-    for (const t of this.ground.values()) { t.map.dispose(); t.normal.dispose(); }
+    for (const t of this.ground.values()) { t.map.dispose(); t.normal.dispose(); t.arm.dispose(); }
     for (const e of this.ready.values()) e.template.traverse(o => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;

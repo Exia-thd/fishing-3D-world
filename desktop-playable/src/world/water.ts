@@ -14,14 +14,14 @@ export function waveAt(x: number, z: number, t: number, amp: number): number {
 }
 const WAVES_GLSL = WAVES.map(([kx, kz, w, a]) => `{ float p = wp.x*${kx.toFixed(3)} + wp.z*${kz.toFixed(3)} + uTime*${w.toFixed(3)}; h += sin(p)*A*${a.toFixed(3)}; dx += cos(p)*A*${(a * kx).toFixed(4)}; dz += cos(p)*A*${(a * kz).toFixed(4)}; }`).join('\n');
 
-/** Bản đồ pháp tuyến sóng lăn tăn, lặp liền mạch, có mipmap nên không lấp lánh ở xa. */
+/** Bản đồ pháp tuyến sóng lăn tăn 512×512 đa tần số, lặp liền mạch, có mipmap sắc nét. */
 function rippleTexture(): THREE.DataTexture {
-  const N = 256, h = new Float32Array(N * N);
+  const N = 512, h = new Float32Array(N * N);
   let s = 7;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  const w = Array.from({ length: 56 }, () => {
-    const k = 2 + Math.pow(rnd(), 1.6) * 26, a = rnd() * 6.283;
-    return [Math.round(Math.cos(a) * k), Math.round(Math.sin(a) * k), rnd() * 6.283, 1 / Math.pow(k, 1.25)];
+  const w = Array.from({ length: 68 }, () => {
+    const k = 2 + Math.pow(rnd(), 1.55) * 44, a = rnd() * 6.283;
+    return [Math.round(Math.cos(a) * k), Math.round(Math.sin(a) * k), rnd() * 6.283, 1 / Math.pow(k, 1.22)];
   });
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     let v = 0;
@@ -32,7 +32,7 @@ function rippleTexture(): THREE.DataTexture {
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const i = y * N + x;
     const gx = h[y * N + ((x + 1) % N)] - h[y * N + ((x + N - 1) % N)], gy = h[((y + 1) % N) * N + x] - h[((y + N - 1) % N) * N + x];
-    d.set([128 + Math.max(-127, Math.min(127, -gx * 190)), 128 + Math.max(-127, Math.min(127, -gy * 190)), 255, Math.max(0, Math.min(255, 128 + h[i] * 60))], i * 4);
+    d.set([128 + Math.max(-127, Math.min(127, -gx * 240)), 128 + Math.max(-127, Math.min(127, -gy * 240)), 255, Math.max(0, Math.min(255, 128 + h[i] * 64))], i * 4);
   }
   const t = new THREE.DataTexture(d, N, N);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -49,6 +49,9 @@ export class Water {
   public amp = 0.1;
   public time = 0;
   public reflections = true;
+  private reflScale = 0.56;
+  private lastW = 1280;
+  private lastH = 720;
   private mat: THREE.ShaderMaterial;
   public get reflectionTarget() { return this.rt; }
   private rt = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, samples: 0 });
@@ -114,20 +117,24 @@ export class Water {
                 + texture2D(uRefl, clamp(uv + vec2(N.z * 0.03, st), 0.001, 0.999)).rgb * 0.3
                 + texture2D(uRefl, clamp(uv - vec2(N.x * 0.03, st), 0.001, 0.999)).rgb * 0.3;
             }
-            vec3 L = NIGHT > 0.6 ? MOON_DIR : SUN_DIR; vec3 LC = NIGHT > 0.6 ? vec3(0.35, 0.42, 0.55) : SUN_COL * (1.0 - CLOUDS * 0.7);
+            vec3 L = NIGHT > 0.6 ? MOON_DIR : SUN_DIR; vec3 LC = NIGHT > 0.6 ? vec3(0.42, 0.50, 0.66) : SUN_COL * (1.0 - CLOUDS * 0.68);
             float nh = max(dot(N, normalize(L + V)), 0.0);
-            float spec = (pow(nh, 900.0) * 14.0 + pow(nh, 160.0) * 0.55) * mix(1.0, 0.3, uPolar);
+            // Lấp lánh HDR 2 tầng kích hoạt Bloom dịu trên mặt sóng
+            float spec = (pow(nh, 1500.0) * 24.0 + pow(nh, 180.0) * 0.72) * mix(1.0, 0.3, uPolar);
+            // Tán xạ ánh sáng xuyên đỉnh sóng màu ngọc bích khi nhìn ngược nắng
+            float sssWave = pow(clamp(dot(-V, L), 0.0, 1.0), 4.0) * smoothstep(-0.15, 0.95, vH) * (1.0 - F) * DAY * (1.0 - CLOUDS * 0.5);
+            vec3 waveGlow = W_SCATTER * vec3(0.72, 1.45, 1.18) * (0.45 + 0.85 * SUN_COL) * sssWave * 0.85;
             // bọt: viền bờ chảy theo sóng + đầu sóng khi gió lớn
             float swash = sin(uTime * 0.55 + airNoise(vW.xz * 0.16) * 5.0);
-            float edge = smoothstep(0.20, 0.0, depth) * inside;
+            float edge = smoothstep(0.22, 0.0, depth) * inside;
             float line = smoothstep(0.055, 0.0, abs(depth - 0.12 - 0.08 * swash)) * smoothstep(0.25, 0.6, airNoise(vW.xz * 0.5 + 3.0)) * inside;
             float l1 = texture2D(uRipple, vW.xz * 0.19 + vec2(uTime * 0.010, -uTime * 0.014)).a, l2 = texture2D(uRipple, vW.zx * 0.23 - vec2(uTime * 0.012, uTime * 0.008)).a;
-            float lace = smoothstep(0.90, 1.0, 1.0 - abs(l1 - l2)); // mạng bọt li ti thay vì mảng trắng
-            float foam = (edge * (0.12 + 0.6 * lace) + line * (0.2 + 0.5 * lace)) * uFoam;
-            foam += smoothstep(0.75, 1.25, vH) * smoothstep(0.5, 0.75, a.a) * smoothstep(0.18, 0.34, uAmp) * 0.8;
-            foam = clamp(foam, 0.0, 0.85) * smoothstep(140.0, 40.0, dist);
-            vec3 col = refl * F + LC * spec;
-            float al = clamp(F + spec * 0.5, 0.0, 1.0);
+            float lace = smoothstep(0.88, 1.0, 1.0 - abs(l1 - l2)); // mạng bọt li ti thay vì mảng trắng
+            float foam = (edge * (0.14 + 0.65 * lace) + line * (0.22 + 0.55 * lace)) * uFoam;
+            foam += smoothstep(0.72, 1.22, vH) * smoothstep(0.48, 0.74, a.a) * smoothstep(0.16, 0.34, uAmp) * 0.85;
+            foam = clamp(foam, 0.0, 0.88) * smoothstep(150.0, 40.0, dist);
+            vec3 col = refl * F + LC * spec + waveGlow;
+            float al = clamp(F + spec * 0.45 + sssWave * 0.18, 0.0, 1.0);
             col = col / max(al, 0.02);
             vec3 fc = (HORIZON * 0.55 + SUN_COL * 0.6) * (0.25 + 0.75 * DAY);
             col = mix(col, fc, foam / max(foam + al * (1.0 - foam), 1e-3)); al = foam + al * (1.0 - foam);
@@ -175,7 +182,14 @@ export class Water {
     u.uPolar.value += ((polar ? 1 : 0) - u.uPolar.value) * Math.min(1, dt * 4);
   }
 
-  public resize(w: number, h: number) { this.rt.setSize(Math.max(64, Math.round(w * 0.42)), Math.max(64, Math.round(h * 0.42))); }
+  public setQuality(level: 'medium' | 'high' | 'ultra') {
+    this.reflScale = level === 'ultra' ? 0.72 : level === 'high' ? 0.56 : 0.42;
+    this.resize(this.lastW, this.lastH);
+  }
+  public resize(w: number, h: number) {
+    this.lastW = w; this.lastH = h;
+    this.rt.setSize(Math.max(64, Math.round(w * this.reflScale)), Math.max(64, Math.round(h * this.reflScale)));
+  }
 
   /** Vẽ cảnh soi gương qua mặt phẳng y = 0 với nửa độ phân giải. */
   public renderReflection(renderer: THREE.WebGLRenderer, scene: THREE.Scene, main: THREE.PerspectiveCamera) {

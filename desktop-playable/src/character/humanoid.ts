@@ -15,6 +15,123 @@ const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3
 const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), q3 = new THREE.Quaternion();
 const m1 = new THREE.Matrix4(), m2 = new THREE.Matrix4();
 
+/** Nâng cấp vật liệu nhân vật lên chuẩn PBR thực tế: tán xạ dưới da (SSS), bóng mắt/tóc, vân vải dệt, và viền ánh sáng môi trường. */
+function enhanceCharacterMaterial(mat: THREE.MeshStandardMaterial) {
+  if (mat.userData.pbrUpgraded) return;
+  mat.userData.pbrUpgraded = true;
+  const name = (mat.name || '').toLowerCase();
+  const isHead = name.includes('head');
+  const isHair = name.includes('opacity') || name.includes('hair');
+  const isEquip = name.includes('equipment');
+
+  if (mat.map) mat.map.anisotropy = 8;
+  if (mat.normalMap) {
+    mat.normalMap.anisotropy = 8;
+    mat.normalScale.set(isHead ? 1.55 : 1.75, isHead ? 1.55 : 1.75);
+  }
+  mat.envMapIntensity = isHead ? 1.05 : isHair ? 0.95 : 0.95;
+  if (isHead) { mat.roughness = 0.48; mat.metalness = 0.0; }
+  else if (isHair) { mat.roughness = 0.52; mat.alphaTest = 0.35; mat.side = THREE.DoubleSide; }
+  else if (isEquip) { mat.roughness = 0.42; mat.metalness = 0.28; }
+  else { mat.roughness = 0.78; mat.metalness = 0.02; }
+
+  const kind = isHead ? 1 : isHair ? 2 : isEquip ? 3 : 0;
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vCharUv;\nvarying float vCharH;\nvarying vec3 vCharN;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_UV\nvCharUv = uv;\n#else\nvCharUv = vec2(0.0);\n#endif\nvCharH = (modelMatrix * vec4(transformed, 1.0)).y - modelMatrix[3].y;\nvCharN = normalize(objectNormal);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec2 vCharUv;
+        varying float vCharH;
+        varying vec3 vCharN;
+        float charHash(vec2 p){ p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.5); return fract(p.x * p.y); }
+        float charSkinMask(vec3 c) {
+          float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+          float sat = (mx - mn) / max(mx, 1e-3);
+          float warm = smoothstep(0.015, 0.075, c.r - c.b) * smoothstep(0.0, 0.045, c.r - c.g);
+          float lum = smoothstep(0.07, 0.16, mx) * smoothstep(0.88, 0.62, mx);
+          return clamp(warm * lum * smoothstep(0.10, 0.24, sat) * smoothstep(0.75, 0.48, sat), 0.0, 1.0);
+        }
+      `)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float _cKind = ${kind.toFixed(1)};
+        float _skin = _cKind < 1.5 ? charSkinMask(diffuseColor.rgb) : 0.0;
+        float _lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        // Tạo độ tương phản vi mô & vân vải/lỗ chân lông
+        if (_cKind < 0.5) {
+          float weave = sin(vCharUv.x * 920.0) * sin(vCharUv.y * 920.0) * 0.5 + 0.5;
+          float cloth = 1.0 - _skin;
+          diffuseColor.rgb *= mix(1.0, 0.94 + weave * 0.11, cloth);
+          // Bóng tiếp đất nhẹ ở ống quần / giày
+          diffuseColor.rgb *= mix(0.84, 1.0, smoothstep(0.02, 0.42, vCharH));
+        } else if (_cKind > 0.5 && _cKind < 1.5) {
+          // Khuôn mặt: cân bằng màu da tự nhiên, tránh bệt xám
+          float pore = charHash(floor(vCharUv * 512.0));
+          diffuseColor.rgb *= mix(1.0, 0.96 + pore * 0.07, _skin);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pow(max(diffuseColor.rgb, vec3(0.001)), vec3(0.95)) * vec3(1.03, 0.99, 0.97), _skin * 0.55);
+        }
+      `)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        if (_cKind > 0.5 && _cKind < 1.5) {
+          // Đầu: da mịn hơi bóng dầu nhẹ (0.44), mắt/môi bóng hơn (0.18), tóc nhám hơn (0.58)
+          float eyeOrLip = smoothstep(0.55, 0.78, _lum) * (1.0 - _skin);
+          float hairPart = (1.0 - _skin) * (1.0 - eyeOrLip);
+          float poreR = (charHash(floor(vCharUv * 420.0)) - 0.5) * 0.08;
+          roughnessFactor = clamp(_skin * (0.44 + poreR) + eyeOrLip * 0.18 + hairPart * 0.58, 0.14, 0.85);
+        } else if (_cKind < 0.5) {
+          // Thân: da tay (0.46), đồ da/giày tối màu (0.36), vải dệt (0.82)
+          float darkLeather = smoothstep(0.11, 0.03, _lum) * (1.0 - _skin);
+          float clothWeave = (sin(vCharUv.x * 920.0) * sin(vCharUv.y * 920.0)) * 0.05;
+          roughnessFactor = clamp(mix(0.82 + clothWeave, 0.36, darkLeather), 0.28, 0.92);
+          roughnessFactor = mix(roughnessFactor, 0.46, _skin);
+        } else if (_cKind > 2.5) {
+          // Trang bị bảo vệ: da bóng / kim loại khoá thắt lưng
+          roughnessFactor = clamp(mix(0.32, 0.58, _lum), 0.22, 0.72);
+        }
+      `)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        #ifdef USE_FOG
+        {
+          vec3 _sunV = normalize((viewMatrix * vec4(SUN_DIR, 0.0)).xyz);
+          float _ndl = dot(geometryNormal, _sunV);
+          float _ndv = max(dot(geometryNormal, geometryViewDir), 0.0);
+          float _fres = pow(1.0 - _ndv, 3.2);
+          // 1. Tán xạ dưới da (Pre-integrated SSS) cho mặt & tay
+          if (_skin > 0.02) {
+            float sssTerm = smoothstep(-0.38, 0.16, _ndl) * smoothstep(0.62, 0.02, _ndl);
+            float sssBack = pow(clamp(dot(geometryViewDir, -_sunV + geometryNormal * 0.45), 0.0, 1.0), 3.0);
+            vec3 sssCol = vec3(0.58, 0.18, 0.09) * SUN_COL * DAY;
+            reflectedLight.directDiffuse += diffuseColor.rgb * sssCol * _skin * (sssTerm * 0.52 + sssBack * 0.28);
+          }
+          // 2. Ánh bóng tóc bất đẳng hướng (Anisotropic hair sheen)
+          if ((_cKind > 0.5 && _cKind < 2.5) && _skin < 0.3) {
+            vec3 _H = normalize(_sunV + geometryViewDir);
+            vec3 _T = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+            float _th = dot(_T, _H);
+            float _aniso = pow(max(0.0, sqrt(max(0.0, 1.0 - _th * _th))), 20.0) * smoothstep(-0.2, 0.4, _ndl);
+            reflectedLight.directSpecular += (SUN_COL * DAY + vec3(0.2, 0.24, 0.32) * NIGHT) * _aniso * 0.24 * (1.0 - _skin);
+            if (_cKind > 1.5) {
+              // Tóc ngược sáng ánh nắng ấm ở viền
+              float _back = pow(clamp(dot(geometryViewDir, -_sunV), 0.0, 1.0), 4.0);
+              reflectedLight.directDiffuse += diffuseColor.rgb * SUN_COL * DAY * _back * 0.45;
+            }
+          }
+          // 3. Viền vải mềm (Cloth sheen) & rim light điện ảnh
+          float _clothMask = _cKind < 0.5 ? (1.0 - _skin) : 0.0;
+          vec3 _rimCol = mix(HORIZON, SUN_COL, 0.35 * DAY) * (0.28 + 0.72 * DAY) + vec3(0.18, 0.26, 0.4) * NIGHT;
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * _rimCol * _fres * (0.14 + _clothMask * 0.18);
+          // 4. Đổ bóng hốc sâu nhẹ từ pháp tuyến
+          float _cavity = clamp(0.82 + 0.18 * dot(normalize(vCharN), vec3(0.0, 0.75, 0.66)), 0.72, 1.05);
+          reflectedLight.indirectDiffuse *= _cavity;
+        }
+        #endif
+      `);
+  };
+  mat.customProgramCacheKey = () => `char-pbr-${kind}`;
+  mat.needsUpdate = true;
+}
+
 /** Xoay một xương thêm một góc cho trước, tính trong không gian thế giới. */
 function rotateWorld(b: THREE.Object3D, dq: THREE.Quaternion) {
   b.parent!.getWorldQuaternion(q3);
@@ -38,7 +155,13 @@ export class Humanoid {
     this.shareSkeleton();
     this.root.traverse(o => {
       if ((o as THREE.Bone).isBone && !this.bones.has(o.name)) this.bones.set(o.name, o as THREE.Bone);
-      if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; }
+      if ((o as THREE.Mesh).isMesh) {
+        o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+        const m = (o as THREE.Mesh).material;
+        for (const x of Array.isArray(m) ? m : [m]) {
+          if ((x as THREE.MeshStandardMaterial)?.isMeshStandardMaterial) enhanceCharacterMaterial(x as THREE.MeshStandardMaterial);
+        }
+      }
     });
     if (cull) {
       this.root.updateMatrixWorld(true);

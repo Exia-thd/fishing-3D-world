@@ -123,14 +123,14 @@ export class WorldSceneBuilder {
       for (const f of this.floats) f.o.updateMatrixWorld(); this.beam?.updateMatrixWorld();
       for (let i = this.stillCount; i < G.children.length; i++) G.children[i].updateMatrixWorld();
     };
-    const T = (n: string, o: THREE.MeshStandardMaterialParameters = {}) => { const t = assets.groundTexture(n); return new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, vertexColors: true, roughness: 0.88, ...o }); };
+    const T = (n: string, o: THREE.MeshStandardMaterialParameters = {}) => { const t = assets.groundTexture(n); return new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, roughnessMap: t.arm, normalScale: new THREE.Vector2(1.25, 1.25), vertexColors: true, roughness: 0.95, ...o }); };
     const V = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ vertexColors: true, ...o });
-    this.glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, emissive: 0xffc070, emissiveIntensity: 0 });
-    this.barkMat = T('bark_brown_02');
+    this.glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: 0xffc070, emissiveIntensity: 0 });
+    this.barkMat = T('bark_brown_02', { roughness: 1.0, normalScale: new THREE.Vector2(1.4, 1.4) });
     this.mats = {
-      planks: T('weathered_brown_planks', { side: THREE.DoubleSide }), bark: this.barkMat, thatch: T('thatch_roof_angled', { roughness: 1 }), iron: T('corrugated_iron_02', { roughness: 0.7, metalness: 0.15 }),
-      concrete: T('concrete_floor_worn_001'), rock: T('cliff_side'), karst: T('marble_cliff_01', { roughness: 0.95 }), plain: V({ roughness: 0.62, side: THREE.DoubleSide }), metal: V({ roughness: 0.45, metalness: 0.7 }),
-      glass: V({ roughness: 0.08, metalness: 0.2, envMapIntensity: 1.6 }), glow: this.glow, net: V({ roughness: 1, side: THREE.DoubleSide })
+      planks: T('weathered_brown_planks', { side: THREE.DoubleSide }), bark: this.barkMat, thatch: T('thatch_roof_angled', { roughness: 1 }), iron: T('corrugated_iron_02', { roughness: 0.82, metalness: 0.25 }),
+      concrete: T('concrete_floor_worn_001'), rock: T('cliff_side'), karst: T('marble_cliff_01', { roughness: 0.98 }), plain: V({ roughness: 0.56, side: THREE.DoubleSide }), metal: V({ roughness: 0.34, metalness: 0.82, envMapIntensity: 1.35 }),
+      glass: V({ roughness: 0.06, metalness: 0.25, envMapIntensity: 1.9 }), glow: this.glow, net: V({ roughness: 1, side: THREE.DoubleSide })
     };
     for (let i = 0; i < LAMPS; i++) { const l = new THREE.PointLight(0xffb868, 0, 24, 1.7); this.lamps.push(l); scene.add(l); }
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(260 * 3).fill(-50), 3));

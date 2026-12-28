@@ -14,22 +14,37 @@ import { SHIPPED } from './shipped.mjs';
 
 const A = path.resolve(import.meta.dirname, '../../public/assets'), OUT = path.join(A, 'gpu');
 const p2 = n => Math.max(4, 2 ** Math.round(Math.log2(n)));
-const decode = flip => async buf => { const i = sharp(buf), m = await i.metadata(); const { data, info } = await (flip ? i.flip() : i).resize(p2(m.width), p2(m.height), { fit: 'fill' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); return { data: new Uint8Array(data), width: info.width, height: info.height }; };
-const encode = (buf, kind, flip = false) => encodeToKTX2(new Uint8Array(buf), {
-  generateMipmap: true, isKTX2File: true, imageDecoder: decode(flip), isPerceptual: kind === 'color', isSetKTX2SRGBTransferFunc: kind === 'color',
-  ...(kind === 'normal' ? { isUASTC: true, needSupercompression: true, uastcLDRQualityLevel: 1, isNormalMap: true } : { isUASTC: false, qualityLevel: 200, compressionLevel: 1 })
+const decode = (flip, sharpen) => async buf => {
+  let i = sharp(buf);
+  const m = await i.metadata();
+  if (flip) i = i.flip();
+  i = i.resize(p2(m.width), p2(m.height), { fit: 'fill' });
+  if (sharpen) i = i.sharpen({ sigma: 0.9, m1: 1.15, m2: 0.35 }).modulate({ saturation: 1.06 });
+  const { data, info } = await i.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { data: new Uint8Array(data), width: info.width, height: info.height };
+};
+const encode = (buf, kind, flip = false, opts = {}) => encodeToKTX2(new Uint8Array(buf), {
+  generateMipmap: true, isKTX2File: true, imageDecoder: decode(flip, !!opts.sharpen), isPerceptual: kind === 'color', isSetKTX2SRGBTransferFunc: kind === 'color',
+  ...(kind === 'normal'
+    ? { isUASTC: true, needSupercompression: true, uastcLDRQualityLevel: opts.hi ? 2 : 1, isNormalMap: true }
+    : (opts.uastc
+      ? { isUASTC: true, needSupercompression: true, uastcLDRQualityLevel: opts.hi ? 2 : 1 }
+      : { isUASTC: false, qualityLevel: opts.hi ? 235 : 200, compressionLevel: 1 }))
 });
 async function one(rel) {
   const src = path.join(A, rel), t = Date.now();
   if (rel.endsWith('.jpg')) { // ảnh lặp trên đất, tường: lật sẵn theo chiều dọc để toạ độ UV giữ như cũ
     const out = path.join(OUT, rel.replace('.jpg', '.ktx2')); fs.mkdirSync(path.dirname(out), { recursive: true });
-    fs.writeFileSync(out, await encode(fs.readFileSync(src), rel.includes('_nor') ? 'normal' : 'color', true)); return [out, t];
+    const kind = rel.includes('_nor') ? 'normal' : rel.includes('_arm') ? 'data' : 'color';
+    fs.writeFileSync(out, await encode(fs.readFileSync(src), kind, true, { hi: kind === 'color' })); return [out, t];
   }
   await MeshoptDecoder.ready; await MeshoptEncoder.ready;
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder }), doc = await io.read(src);
+  const isPerson = rel.startsWith('models/people/');
   for (const x of doc.getRoot().listTextures()) {
     const slots = listTextureSlots(x), kind = slots.some(s => /normal/i.test(s)) ? 'normal' : slots.some(s => /baseColor|emissive|specularColor|diffuse/i.test(s)) ? 'color' : 'data';
-    x.setImage(await encode(x.getImage(), kind)).setMimeType('image/ktx2');
+    // Nhân vật dùng UASTC nét cao + làm sắc nhẹ để khuôn mặt, mắt, tóc và vải không bị bệt như ETC1S.
+    x.setImage(await encode(x.getImage(), kind, false, isPerson ? { uastc: true, hi: true, sharpen: kind === 'color' } : {})).setMimeType('image/ktx2');
   }
   doc.createExtension(KHRTextureBasisu).setRequired(true);
   const out = path.join(OUT, rel); fs.mkdirSync(path.dirname(out), { recursive: true }); await io.write(out, doc); return [out, t];

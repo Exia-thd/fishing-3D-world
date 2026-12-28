@@ -174,8 +174,9 @@ function spread(a: number, b: number, step: number, reach: number): number[] {
 }
 
 export interface TerrainSet { group: THREE.Group; rough: THREE.Mesh; update(x: number, z: number): void; dispose(): void }
+export type GroundTex = { map: THREE.Texture; normal: THREE.Texture; arm?: THREE.Texture };
 /** Vùng chơi chia ô 64 m ba mức chi tiết; bên ngoài là một lưới thưa tới dãy đồi xa; bóng nước dùng một bản thô riêng. */
-export function buildTerrain(field: HeightField, e: Extent, set: GroundSet, tex: (n: string) => { map: THREE.Texture; normal: THREE.Texture }, opts: TerrainOpts): TerrainSet {
+export function buildTerrain(field: HeightField, e: Extent, set: GroundSet, tex: (n: string) => GroundTex, opts: TerrainOpts): TerrainSet {
   const mat = groundMaterial(set, tex), group = new THREE.Group(), cells: { x: number; z: number; r: number; lod: THREE.Mesh[] }[] = [];
   const mesh = (g: THREE.BufferGeometry) => { const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.matrixAutoUpdate = false; return m; };
   const nx = Math.max(1, Math.round((e.maxX - e.minX) / 64)), nz = Math.max(1, Math.round((e.maxZ - e.minZ) / 64)), sx = (e.maxX - e.minX) / nx, sz = (e.maxZ - e.minZ) / nz;
@@ -195,11 +196,15 @@ export function buildTerrain(field: HeightField, e: Extent, set: GroundSet, tex:
   };
 }
 
-function groundMaterial(set: GroundSet, tex: (n: string) => { map: THREE.Texture; normal: THREE.Texture }): THREE.MeshStandardMaterial {
+function groundMaterial(set: GroundSet, tex: (n: string) => GroundTex): THREE.MeshStandardMaterial {
   const T = [set.top, set.shore, set.bed, set.rock].map(tex);
-  const mat = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0 });
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 });
   mat.onBeforeCompile = (sh) => {
-    T.forEach((t, i) => { sh.uniforms['uC' + i] = { value: t.map }; sh.uniforms['uN' + i] = { value: t.normal }; });
+    T.forEach((t, i) => {
+      sh.uniforms['uC' + i] = { value: t.map };
+      sh.uniforms['uN' + i] = { value: t.normal };
+      sh.uniforms['uA' + i] = { value: t.arm ?? t.map };
+    });
     sh.uniforms.uSc = { value: new THREE.Vector4(...set.scale.map(v => 1 / v)) };
     sh.uniforms.uRockTint = { value: new THREE.Color(set.rockTint) };
     sh.uniforms.uTopTint = { value: new THREE.Color(set.topTint) };
@@ -208,31 +213,62 @@ function groundMaterial(set: GroundSet, tex: (n: string) => { map: THREE.Texture
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWt = aW; vP = position; vGN = normal;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec4 vWt; varying vec3 vP; varying vec3 vGN; uniform vec4 uSc; uniform vec3 uRockTint, uTopTint, uShoreTint;
-      uniform sampler2D uC0,uC1,uC2,uC3,uN0,uN1,uN2,uN3; vec3 gNrm;
+      uniform sampler2D uC0,uC1,uC2,uC3,uN0,uN1,uN2,uN3,uA0,uA1,uA2,uA3;
+      vec3 gNrm; float gRough; float gAo;
       float tH(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
       float tN(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(tH(i),tH(i+vec2(1,0)),f.x),mix(tH(i+vec2(0,1)),tH(i+vec2(1,1)),f.x),f.y); }`)
       .replace('#include <map_fragment>', `
-        vec4 wt = vWt; vec3 col = vec3(0.0), nn = vec3(0.0); float macro = tN(vP.xz*0.045)*0.6 + tN(vP.xz*0.17)*0.4;
-        // hai tỉ lệ chồng nhau để không lộ ô gạch lặp
-        #define LAYER(W,C,N,S) if (W > 0.004) { vec2 u = vP.xz*S; vec3 c1 = texture2D(C,u).rgb, c2 = texture2D(C,(u.yx*0.37+0.31)).rgb; col += W*mix(c1,c2,0.38); nn += W*(texture2D(N,u).xyz*2.0-1.0); }
-        LAYER(wt.x,uC0,uN0,uSc.x) 
-        col *= mix(vec3(1.0), uTopTint, step(0.004, wt.x));
-        vec3 bf = col; LAYER(wt.y,uC1,uN1,uSc.y) col = bf + (col - bf) * uShoreTint; LAYER(wt.z,uC2,uN2,uSc.z)
+        vec4 wt = vWt;
+        float camDist = length(vP - cameraPosition);
+        float nearK = smoothstep(34.0, 6.0, camDist);
+        float macro = tN(vP.xz*0.045)*0.58 + tN(vP.xz*0.17)*0.42;
+        // Trộn sắc nét theo độ cao/AO giữa cỏ, sỏi, bùn và vách đá thay vì mờ nhoè
+        vec3 col = vec3(0.0), nn = vec3(0.0);
+        float aoSum = 0.0, rghSum = 0.0, wTot = 0.0;
+        #define LAYER(W,C,N,A,S,TINT) if (W > 0.004) { \
+          vec2 u = vP.xz*S; \
+          vec3 c1 = texture2D(C,u).rgb, c2 = texture2D(C,(u.yx*0.37+0.31)).rgb; \
+          vec3 arm = texture2D(A,u).rgb; \
+          float hBias = (arm.r * 0.55 + dot(c1, vec3(0.3,0.5,0.2)) * 0.45); \
+          float bw = W * (0.55 + 0.9 * hBias); \
+          vec3 n1 = texture2D(N,u).xyz*2.0-1.0; \
+          if (nearK > 0.02) { vec3 nd = texture2D(N, u * 3.2 + 0.17).xyz*2.0-1.0; n1 = normalize(vec3(n1.xy + nd.xy * 0.32 * nearK, n1.z)); } \
+          col += bw * mix(c1,c2,0.34) * TINT; \
+          nn += bw * n1; \
+          aoSum += bw * clamp(arm.r, 0.35, 1.0); \
+          rghSum += bw * clamp(arm.g, 0.35, 0.98); \
+          wTot += bw; \
+        }
+        LAYER(wt.x,uC0,uN0,uA0,uSc.x,uTopTint)
+        LAYER(wt.y,uC1,uN1,uA1,uSc.y,uShoreTint)
+        LAYER(wt.z,uC2,uN2,uA2,uSc.z,vec3(1.0))
         if (wt.w > 0.004) {
           vec3 an = pow(abs(normalize(vGN)), vec3(4.0)); an /= an.x+an.y+an.z;
           vec3 rc = texture2D(uC3,vP.zy*uSc.w).rgb*an.x + texture2D(uC3,vP.xz*uSc.w).rgb*an.y + texture2D(uC3,vP.xy*uSc.w).rgb*an.z;
-          vec2 far2 = (an.x > an.z ? vP.zy : vP.xy)*uSc.w*0.19; // tỉ lệ thứ hai xoá vân lặp trên vách lớn
-          rc = mix(rc, texture2D(uC3, far2).rgb, 0.55);
+          vec2 far2 = (an.x > an.z ? vP.zy : vP.xy)*uSc.w*0.19;
+          rc = mix(rc, texture2D(uC3, far2).rgb, 0.48);
           vec3 rn = texture2D(uN3,vP.zy*uSc.w).xyz*an.x + texture2D(uN3,vP.xz*uSc.w).xyz*an.y + texture2D(uN3,vP.xy*uSc.w).xyz*an.z;
-          col += wt.w*rc*uRockTint; nn += wt.w*(rn*2.0-1.0);
+          vec3 ra = texture2D(uA3,vP.zy*uSc.w).rgb*an.x + texture2D(uA3,vP.xz*uSc.w).rgb*an.y + texture2D(uA3,vP.xy*uSc.w).rgb*an.z;
+          float bw = wt.w * (0.7 + 0.65 * ra.r);
+          col += bw * rc * uRockTint;
+          nn += bw * (rn*2.0-1.0);
+          aoSum += bw * clamp(ra.r, 0.32, 1.0);
+          rghSum += bw * clamp(ra.g, 0.45, 0.96);
+          wTot += bw;
         }
-        float wet = smoothstep(0.28, 0.02, vP.y);
-        diffuseColor.rgb = col * mix(0.78, 1.14, macro) * mix(1.0, 0.62, wet);
-        gNrm = nn;`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.74, smoothstep(0.28, 0.02, vP.y));')
+        float invW = 1.0 / max(wTot, 1e-4);
+        col *= invW; nn *= invW; gAo = aoSum * invW; gRough = rghSum * invW;
+        // Mép nước ướt: tối màu hơn, bóng phản chiếu bầu trời thực tế
+        float wet = smoothstep(0.42, 0.02, vP.y);
+        float puddle = wet * smoothstep(0.45, 0.78, tN(vP.xz * 0.65));
+        float microAo = mix(0.66, 1.04, gAo);
+        diffuseColor.rgb = col * microAo * mix(0.80, 1.14, macro) * mix(1.0, 0.56, wet);
+        gNrm = mix(nn, vec3(0.0, 0.0, 1.0), puddle * 0.65);
+        gRough = mix(gRough, mix(0.26, 0.11, puddle), wet);`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gRough, 0.10, 0.98);')
       .replace('#include <normal_fragment_maps>', `
         vec3 wn = normalize(vGN); vec3 tx = normalize(vec3(1,0,0) - wn*wn.x), tz = cross(tx, wn);
-        normal = normalize((viewMatrix * vec4(normalize(wn*max(gNrm.z,0.25) + (tx*gNrm.x + tz*gNrm.y)*0.85), 0.0)).xyz);`);
+        normal = normalize((viewMatrix * vec4(normalize(wn*max(gNrm.z,0.22) + (tx*gNrm.x + tz*gNrm.y)*1.12), 0.0)).xyz);`);
   };
   return mat;
 }

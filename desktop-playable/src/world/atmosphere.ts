@@ -43,29 +43,43 @@ vec3 fogColor(vec3 d, float dist){
 
 export const SKY_GLSL = /* glsl */`
 float airFbm(vec2 p, int oct){ float a = 0.5, r = 0.0; for (int i = 0; i < 6; i++) { if (i >= oct) break; r += a * airNoise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.5; } return r; }
+float airHG(float cosT, float g){ float g2 = g * g; return (1.0 - g2) / (4.0 * 3.14159 * pow(max(1.0 + g2 - 2.0 * g * cosT, 0.05), 1.5)); }
 vec3 skyColor(vec3 d, int oct, float disc){
   float h = max(d.y, 0.0);
   float s = max(dot(d, SUN_DIR), 0.0);
-  vec3 c = mix(hazeColor(d), ZENITH, 1.0 - exp(-h * 3.4));
-  c += GLOW * pow(s, 12.0) * 0.18;
-  c += SUN_COL * (smoothstep(0.99985, 0.99994, s) * 28.0 * disc + pow(s, 700.0) * 1.6 * disc);
+  // Bầu trời Rayleigh/Mie nhiều tầng: sâu xanh đỉnh đầu, rực ấm chân trời lúc bình minh/hoàng hôn
+  vec3 c = mix(hazeColor(d), ZENITH, 1.0 - exp(-h * 3.1));
+  float mie = airHG(s, 0.72) * 0.42 + pow(s, 9.0) * 0.22;
+  c += GLOW * mie * (1.0 - h * 0.55);
+  c += SUN_COL * (smoothstep(0.99982, 0.99993, s) * 36.0 * disc + pow(s, 650.0) * 2.2 * disc);
   // trăng và sao
   float m = max(dot(d, MOON_DIR), 0.0);
-  c += vec3(0.75, 0.82, 0.95) * NIGHT * (smoothstep(0.99955, 0.9997, m) * 1.6 * disc + pow(m, 120.0) * 0.06);
+  c += vec3(0.75, 0.84, 0.98) * NIGHT * (smoothstep(0.9995, 0.99968, m) * 2.2 * disc + pow(m, 110.0) * 0.09);
   if (NIGHT > 0.02 && disc > 0.5) {
-    vec2 sp = d.xz / (1.0 + d.y) * 190.0; vec2 id = floor(sp); float r = airHash(id);
+    vec2 sp = d.xz / (1.0 + d.y) * 210.0; vec2 id = floor(sp); float r = airHash(id);
     vec2 o = fract(sp) - 0.5 - (vec2(airHash(id + 3.1), airHash(id + 9.7)) - 0.5) * 0.7;
-    c += NIGHT * step(0.955, r) * smoothstep(0.13, 0.0, length(o)) * (0.35 + 0.65 * airHash(id + 1.7)) * smoothstep(0.02, 0.25, h) * vec3(0.8, 0.88, 1.0);
+    c += NIGHT * step(0.952, r) * smoothstep(0.13, 0.0, length(o)) * (0.35 + 0.65 * airHash(id + 1.7)) * smoothstep(0.02, 0.25, h) * vec3(0.82, 0.90, 1.0);
   }
   if (h > 0.004) {
-    vec2 p = d.xz / (h + 0.09) * 0.62 + vec2(AIR_TIME * 0.0035, AIR_TIME * 0.0012);
+    // Tầng 1: mây tích khối (Cumulus) có viền ánh bạc ngược sáng (Henyey-Greenstein silver lining)
+    vec2 p = d.xz / (h + 0.085) * 0.58 + vec2(AIR_TIME * 0.0032, AIR_TIME * 0.0011);
     float n = airFbm(p, oct);
-    float lo = mix(0.66, 0.30, CLOUDS);
-    float dens = smoothstep(lo, lo + 0.26, n);
-    float lit = clamp((n - airFbm(p + SUN_DIR.xz * 0.16, max(oct - 2, 2))) * 2.6 + 0.62, 0.0, 1.0);
-    vec3 cloud = mix(mix(ZENITH, HORIZON, 0.6) * mix(0.75, 0.42, CLOUDS), SUN_COL * 0.92 + HORIZON * 0.35, lit);
-    cloud += GLOW * pow(s, 6.0) * 0.35;
-    c = mix(c, cloud, dens * smoothstep(0.0, 0.16, h) * mix(0.8, 0.95, CLOUDS));
+    float detail = oct >= 5 ? (airNoise(p * 4.5 + vec2(AIR_TIME * 0.006, 0.0)) - 0.5) * 0.11 : 0.0;
+    float lo = mix(0.64, 0.29, CLOUDS);
+    float dens = smoothstep(lo, lo + 0.25, n + detail);
+    float lit = clamp((n - airFbm(p + SUN_DIR.xz * 0.14, max(oct - 2, 2))) * 3.1 + 0.58, 0.0, 1.0);
+    float silver = airHG(s, 0.78) * (1.0 - dens * 0.65) * 1.15;
+    vec3 shadowBase = mix(ZENITH * 0.62, HORIZON * 0.78, 0.52) * mix(0.76, 0.40, CLOUDS);
+    vec3 sunTop = SUN_COL * 1.08 + HORIZON * 0.34;
+    vec3 cloud = mix(shadowBase, sunTop, lit) + (SUN_COL * 0.75 + GLOW * 0.5) * silver * (0.25 + 0.75 * DAY);
+    c = mix(c, cloud, dens * smoothstep(0.0, 0.15, h) * mix(0.84, 0.96, CLOUDS));
+    // Tầng 2: mây ti mỏng tầng cao (Cirrus)
+    if (oct >= 5) {
+      vec2 p2 = d.xz / (h + 0.18) * 1.35 + vec2(AIR_TIME * 0.0015, -AIR_TIME * 0.0008);
+      float cir = smoothstep(0.60, 0.84, airFbm(vec2(p2.x * 0.55, p2.y * 1.8), 4));
+      vec3 cirCol = mix(HORIZON, SUN_COL * 1.1 + vec3(0.15), 0.55 * DAY) * (0.35 + 0.65 * DAY);
+      c = mix(c, cirCol, cir * 0.28 * smoothstep(0.05, 0.32, h) * (1.0 - dens * 0.7));
+    }
   }
   return c;
 }
@@ -121,6 +135,8 @@ export class Atmosphere {
   public readonly sunDir = new THREE.Vector3(0, 1, 0);
   public night01 = 0;
   public day01 = 1;
+  public exposure = 1.08;
+  private shadowSpan = 44;
   private dome: THREE.Mesh;
   private skyScene = new THREE.Scene();
   private pmrem: THREE.PMREMGenerator;
@@ -152,10 +168,23 @@ export class Atmosphere {
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const s = this.sun.shadow.camera;
-    s.left = s.bottom = -34; s.right = s.top = 34; s.near = 1; s.far = 190;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.035;
+    s.left = s.bottom = -this.shadowSpan; s.right = s.top = this.shadowSpan; s.near = 1; s.far = 230;
+    this.sun.shadow.bias = -0.00035;
+    this.sun.shadow.normalBias = 0.028;
     scene.add(this.sun, this.sun.target, this.hemi);
+  }
+
+  public setShadowQuality(level: 'medium' | 'high' | 'ultra') {
+    const res = level === 'ultra' ? 3072 : level === 'high' ? 2048 : 1536;
+    this.shadowSpan = level === 'ultra' ? 54 : level === 'high' ? 44 : 36;
+    const s = this.sun.shadow.camera;
+    s.left = s.bottom = -this.shadowSpan; s.right = s.top = this.shadowSpan;
+    s.updateProjectionMatrix();
+    if (this.sun.shadow.mapSize.width !== res) {
+      this.sun.shadow.mapSize.set(res, res);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
   }
 
   public setBiome(mood: SkyMood, tint: THREE.Color, clarityM: number) {
@@ -196,12 +225,14 @@ export class Atmosphere {
     this.sun.color.copy(useSun ? sunCol : C(0x9fb8e8));
     this.sun.intensity = useSun ? 4.9 * (1 - cloud01 * 0.62) * THREE.MathUtils.smoothstep(elevDeg, -4, 8) : 1.7 * night;
     // Bám theo người chơi nhưng nhảy theo ô texel để bóng không rung.
-    const step = 68 / 2048 * 8, fx = Math.round(focus.x / step) * step, fz = Math.round((focus.z + 9) / step) * step;
+    const mapRes = Math.max(1024, this.sun.shadow.mapSize.width);
+    const step = (this.shadowSpan * 2) / mapRes * 6, fx = Math.round(focus.x / step) * step, fz = Math.round((focus.z + 10) / step) * step;
     this.sun.target.position.set(fx, focus.y, fz);
-    this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 95);
-    this.hemi.color.copy(zen).lerp(hor, 0.4);
-    this.hemi.intensity = 0.3 + 0.75 * night + 0.45 * low * (1 - night);
-    this.renderer.toneMappingExposure = 1.06 + night * 0.7 + low * (1 - night) * 0.3;
+    this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 110);
+    this.hemi.color.copy(zen).lerp(hor, 0.42);
+    this.hemi.intensity = 0.28 + 0.72 * night + 0.35 * low * (1 - night);
+    this.exposure = 1.02 + night * 0.68 + low * (1 - night) * 0.22;
+    this.renderer.toneMappingExposure = this.exposure;
 
     // Ánh sáng môi trường chỉ nướng lại khi trời đổi đủ nhiều.
     const key = [Math.round(elevDeg / (Math.abs(elevDeg) < 14 ? 2 : 6)), timeOfDay > 12, Math.round(cloud01 * 5), this.mood.horizon].join();
@@ -213,7 +244,7 @@ export class Atmosphere {
       this.env = this.pmrem.fromScene(this.skyScene, 0, 0.1, 10);
       this.renderer.toneMapping = tm;
       this.scene.environment = this.env.texture;
-      this.scene.environmentIntensity = 0.85;
+      this.scene.environmentIntensity = 1.04;
       old?.dispose();
     }
   }

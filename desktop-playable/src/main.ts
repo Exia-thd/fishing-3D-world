@@ -7,6 +7,7 @@ import { CatchRecord, EcoWeatherEngine, TwoTierFishSystem } from './ecosystem/ec
 import { singleFish } from './fish/fishMesh';
 import { WorldSceneBuilder } from './world/worldBuilder';
 import { NO_REFLECT_LAYER } from './world/water';
+import { PostPipeline } from './world/postProcess';
 import { CHARACTER_PRESETS, CharacterPresetId, NarakaAnglerController } from './character/anglerController';
 import { LiveScopeSonar, SONAR_LABEL, SonarInput } from './sonar/liveScopeSonar';
 import { FishingAudioSynth } from './audio/soundSynth';
@@ -33,12 +34,13 @@ async function bootstrap() {
   const store = new SaveStore(), prog = new Progression(store), cfg = prog.state.settings;
   const coach = hud.coach = new Coach(store);
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  // PostPipeline đảm nhận AgX Filmic Tone Mapping + FXAA/CAS ở bước cuối trên bộ đệm HDR tuyến tính.
+  renderer.toneMapping = THREE.NoToneMapping;
   renderer.info.autoReset = false;
   renderer.shadowMap.autoUpdate = false;
   const gl = renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
@@ -51,6 +53,7 @@ async function bootstrap() {
   const assets = new RealisticAssetManager(renderer);
   const audio = new FishingAudioSynth(), physics = new FishingPhysicsEngine(), eco = new EcoWeatherEngine(), sonar = new LiveScopeSonar();
   const world = new WorldSceneBuilder(scene, assets, renderer);
+  const post = new PostPipeline(renderer);
   await assets.ensureProps(['fishing_lure']);
   const fishSys = new TwoTierFishSystem(scene, species, eco, physics);
   const angler = new NarakaAnglerController(scene, camera, physics, world, assets);
@@ -73,22 +76,31 @@ async function bootstrap() {
   };
   await setCharacter(cfg.character);
 
+  const maxDpr = () => Math.min(window.devicePixelRatio, cfg.quality === 'ultra' ? 1.5 : cfg.quality === 'high' ? 1.25 : 1.0);
+  let res = 1, slowFor = 0;
   const resize = () => {
     const w = window.innerWidth, h = window.innerHeight;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    const dpr = maxDpr() * res;
+    renderer.setPixelRatio(dpr);
     renderer.setSize(w, h);
     world.water.resize(w, h);
+    post.resize(w, h, dpr);
   };
   const applySettings = () => {
     angler.baseFov = cfg.fov;
     angler.holdToReel = cfg.holdToReel;
     angler.cameraOnlyLockOn = cfg.cameraOnlyLockOn;
     world.water.reflections = cfg.reflections;
+    world.atmosphere.setShadowQuality(cfg.quality);
+    world.water.setQuality(cfg.quality);
+    post.setQuality(cfg.quality);
     audio.setVolume(cfg.volume);
+    res = 1;
+    resize();
   };
   applySettings();
-  resize();
   window.addEventListener('resize', resize);
 
   // ───── Nối các hệ thống ─────
@@ -331,12 +343,11 @@ async function bootstrap() {
   const prev = new THREE.Vector3();
 
   // Máy yếu hoặc nóng máy: hạ độ nét từng nấc để giữ nhịp, ưu tiên mượt hơn nét.
-  const fullRes = Math.min(window.devicePixelRatio, 1.5);
-  let res = 1, slowFor = 0;
   function tuneResolution() {
-    if (!cfg.autoRes) { if (res !== 1) { res = 1; renderer.setPixelRatio(fullRes); } return; }
-    slowFor = !loading && !menus.open && !document.hidden && fps < 50 ? slowFor + 1 : 0;
-    if (slowFor >= 4 && res > 0.65) { res -= 0.1; slowFor = 0; renderer.setPixelRatio(fullRes * res); }
+    const full = maxDpr();
+    if (!cfg.autoRes) { if (res !== 1) { res = 1; renderer.setPixelRatio(full); post.resize(window.innerWidth, window.innerHeight, full); } return; }
+    slowFor = !loading && !menus.open && !document.hidden && fps < 45 ? slowFor + 1 : 0;
+    if (slowFor >= 4 && res > 0.65) { res -= 0.1; slowFor = 0; const dpr = full * res; renderer.setPixelRatio(dpr); post.resize(window.innerWidth, window.innerHeight, dpr); }
   }
 
   function step(dt: number) {
@@ -409,7 +420,14 @@ async function bootstrap() {
     if ((wetView && (!even || !was)) || fresh || !world.water.reflections) world.water.renderReflection(renderer, scene, camera);
     renderer.shadowMap.needsUpdate = even || fresh;
     fresh = false;
-    renderer.render(scene, camera);
+    post.render(scene, camera, {
+      sunDir: world.atmosphere.sunDir,
+      sunColor: world.atmosphere.sun.color,
+      day01: world.atmosphere.day01,
+      night01: world.atmosphere.night01,
+      exposure: world.atmosphere.exposure,
+      cloud01: eco.cloudCover01
+    });
   }
 
   // Mũi chỉ: có cá trong giỏ hoặc đang bị đuổi thì chỉ lối thoát gần nhất, đang bị đuổi thì chỉ thêm hai chỗ nấp.
