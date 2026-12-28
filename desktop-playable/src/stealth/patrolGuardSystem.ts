@@ -1,3 +1,4 @@
+import { STEP } from '../world/solidGrid';
 import * as THREE from 'three';
 import type { RealisticAssetManager } from '../assets/assetManager';
 import { NO_REFLECT_LAYER } from '../world/water';
@@ -362,8 +363,8 @@ export class PatrolGuardSystem {
   }
 
   private step(g: Guard, ax: number, az: number, v: number, dt: number) {
-    const gp = g.root.position, nx = gp.x + ax * v * dt, nz = gp.z + az * v * dt, ny = this.world.sampleSurfaceWithRocks(nx, nz);
-    if (ny < (g.mood === 'chase' ? -1.25 : -0.42) || ny - gp.y > 0.8 || this.world.blocked(nx, nz, Math.max(gp.y, ny))) return false;
+    const gp = g.root.position, nx = gp.x + ax * v * dt, nz = gp.z + az * v * dt, land = this.world.sampleSurfaceWithRocks(nx, nz), top = this.world.footing(nx, nz, gp.y, STEP), ny = top < Infinity ? top : land; // bước lên đá thấp, không đi xuyên chân đá
+    if (land < (g.mood === 'chase' ? -1.25 : -0.42) || ny - gp.y > 0.8 || this.world.blocked(nx, nz, Math.max(gp.y, ny))) return false;
     gp.set(nx, gp.y + (ny - gp.y) * Math.min(1, 14 * dt), nz);
     return true;
   }
@@ -371,14 +372,14 @@ export class PatrolGuardSystem {
     const gp = g.root.position, t = g.goal; let v = g.speed;
     g.lookYaw += ((g.mood === 'chase' ? 0 : v < 0.1 ? Math.sin(this.clock * 1.15 + g.id) * 0.9 : g.mood === 'search' ? Math.sin(this.clock * 1.8 + g.id) * 0.5 : Math.sin(this.clock * 0.5 + g.id) * 0.22) - g.lookYaw) * Math.min(1, 3 * dt);
     if (!t || v < 0.05) { g.speed = 0; g.stuckT = 0; return; }
-    const nav = this.world.nav, direct = this.world.layout.small || (hyp(gp, t) < 16 && nav.clear(gp.x, gp.z, t.x, t.z)) || (g.sees && hyp(gp, t) < (g.mood === 'chase' ? 9 : 5)); // thấy rõ trước mặt thì lội thẳng ra, lưới đường đi chỉ có trên bờ
+    const nav = this.world.nav, turn = Math.min(0.9, Math.max(0.36, nav.cell * 0.6)), direct = (hyp(gp, t) < 16 && nav.clear(gp.x, gp.z, t.x, t.z)) || (g.sees && hyp(gp, t) < (g.mood === 'chase' ? 9 : 5)); // thấy rõ trước mặt thì lội thẳng ra, lưới đường đi chỉ có trên bờ
     let to: P2 = t;
     if (!direct) {
       g.pathT -= dt;
       if ((g.pathT <= 0 || (!g.path.length && g.pathT < 0.6)) && this.pathBudget > 0 && (!g.path.length || hyp(g.pathFor, t) > 1.8)) {
         this.pathBudget--; g.pathT = g.mood === 'chase' ? 0.55 : 1.5; g.pathFor = { ...t }; const q = nav.path(gp.x, gp.z, t.x, t.z); g.path = q ?? []; g.pi = q && q.length > 1 ? 1 : 0; if (!q) g.fails++;
       }
-      while (g.pi < g.path.length - 1 && hyp(gp, g.path[g.pi]) < 0.9) g.pi++;
+      while (g.pi < g.path.length - 1 && hyp(gp, g.path[g.pi]) < turn) g.pi++;
       // Hết đường (lưới đi chỉ có trên bờ) mà người bị rượt đã ở gần thì cứ lội thẳng ra, không đứng trên bờ nhìn
       const end = !g.path.length || (g.pi >= g.path.length - 1 && hyp(gp, g.path[g.pi]) < 0.9);
       if (!(end && g.mood === 'chase' && hyp(gp, t) < 9)) { if (!g.path.length) { g.speed = 0; return; } to = g.path[g.pi]; }

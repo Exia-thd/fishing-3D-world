@@ -221,6 +221,6 @@ const makeLocalRng = (s: number) => () => { s = (Math.imul(s | 0, 1664525) + 101
 function shipLayout(h: ZoneHost): Layout {
   const k = new Kit(); k.at(-1.6, 0, 0, 0, () => batPhu(k), 0.62); k.at(-2.2, 0, 7.1, 0, () => batPhu(k), 0.6); h.finish(k, 0, 1.48, -3.4 - 7.1 + 0.4, 0);
   const b = new Kit(); xuongBaLa(b, 0xc8682a); h.finish(b, 4.6, 0.05, -6, 0.1, 0.8);
-  const y = 1.48, hides: HideSpot[] = [{ x: -1.6, z: -10.1, y, r: 1.5, kind: 'tarp', roof: true, ax: -1.6, az: -9.2 }, { x: -2.2, z: -3, y, r: 1.4, kind: 'tarp', roof: true, ax: -1.4, az: -2.4 }];
-  return { zones: [{ name: 'Boong tàu', x: 0, z: 0, rich: 1 }], hides, exits: [{ x: 2.5, z: -6, y, kind: 'boat', name: 'Xuồng ở mạn tàu' }], stashes: [], routes: [[{ x: -2.4, z: -10.6 }, { x: -2.4, z: -2 }, { x: 0.4, z: -1.2 }, { x: 2.4, z: -2.5 }, { x: 2.4, z: -10.6 }]], boats: [], small: true, tower: null, settle() {} };
+  const y = 1.48, hides: HideSpot[] = [{ x: -1.6, z: -10.1, y, r: 1.5, kind: 'tarp', roof: true, ax: -0.4, az: -10.8 }, { x: -2.2, z: -3, y, r: 1.4, kind: 'tarp', roof: true, ax: -0.8, az: -2.6 }];
+  return { zones: [{ name: 'Boong tàu', x: 0, z: 0, rich: 1 }], hides, exits: [{ x: 2.5, z: -6, y, kind: 'boat', name: 'Xuồng ở mạn tàu' }], stashes: [], routes: [[{ x: 0.4, z: -10.9 }, { x: 2.6, z: -10.7 }, { x: 2.6, z: -4 }, { x: 0.4, z: -1.2 }, { x: -0.6, z: -4 }, { x: 0.4, z: -1.2 }, { x: 2.6, z: -4 }, { x: 2.6, z: -10.7 }]], boats: [], small: true, tower: null, settle() {} };
 }

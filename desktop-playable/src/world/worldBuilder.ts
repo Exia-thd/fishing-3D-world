@@ -1,3 +1,4 @@
+import { BODY_R, SolidGrid } from './solidGrid';
 import * as THREE from 'three';
 import { MapManifestRecord } from '../data/dataLoader';
 import type { RealisticAssetManager } from '../assets/assetManager';
@@ -75,6 +76,11 @@ export class WorldSceneBuilder {
   public extent: Extent = extentOf('SEAsiaMekong', {});
   public nav!: NavGrid;
   public waterNav!: NavGrid;
+  /** Va chạm tự lấy từ hình khối; `movers` là xuồng người chơi lái được, chỗ đậu thay đổi. */
+  private grid: SolidGrid | null = null;
+  private gridDone = 0;
+  private roots = new WeakMap<THREE.BufferGeometry, Float32Array>();
+  public movers: { x: number; z: number; ry: number }[] = [];
   private obHash = new SpatialHash<Obstacle>();
   private platHash = new SpatialHash<Platform>();
   private terrain: TerrainSet | null = null;
@@ -167,7 +173,27 @@ export class WorldSceneBuilder {
 
   public blocked(x: number, z: number, y: number): boolean {
     for (const o of this.obHash.at(x, z)) if (!o.soft && o.y1 > y + 2 && o.y0 < y + 1.6) { const dx = x - o.x, dz = z - o.z, r = o.r + 0.26; if (dx * dx + dz * dz < r * r) return true; }
+    return !!this.grid?.hits(x, z, y);
+  }
+  /** Tâm người đã nằm lọt trong vật (vừa bị đẩy, vừa xuống xuồng): khi đó mới cho bước xuyên ra ngoài. */
+  public trapped(x: number, z: number, y: number): boolean {
+    if (this.grid?.hits(x, z, y, 0)) return true;
+    for (const o of this.obHash.at(x, z)) if (!o.soft && o.y1 > y + 2 && o.y0 < y + 1.6 && Math.hypot(x - o.x, z - o.z) < o.r) return true;
+    return y < 0.3 && this.movers.some(m => Math.hypot(x - m.x, z - m.z) < 1.6);
+  }
+  /** Như `blocked`, thêm xuồng đang đậu. `skip`: chiếc mình đang ngồi. */
+  public bumps(x: number, z: number, y: number, skip: object | null = null): boolean {
+    if (this.blocked(x, z, y)) return true;
+    if (y < 0.3) for (const m of this.movers) { if (m === skip) continue; const dx = x - m.x, dz = z - m.z; if (dx * dx + dz * dz > 9) continue; const s = Math.sin(m.ry), c = Math.cos(m.ry), u = Math.max(-1.5, Math.min(1.5, dx * s + dz * c)); if (Math.hypot(dx - s * u, dz - c * u) < 0.5 + BODY_R) return true; }
     return false;
+  }
+  /** Chỗ đặt chân tính cả đỉnh vật (thùng, đá, mạn thuyền) với tới được từ độ cao y. */
+  public footing(x: number, z: number, y: number, reach = 2): number { return Math.max(this.sampleSurfaceWithRocks(x, z), this.grid?.top(x, z, y, reach) ?? -Infinity); }
+  /** Đưa hình vừa dựng vào lưới va chạm. */
+  private solidify() {
+    const L = this.worldGroup.children;
+    for (let i = this.gridDone; i < L.length; i++) { const o = L[i]; if (o === this.terrain?.group || o === this.terrain?.rough || (o as THREE.InstancedMesh).isInstancedMesh) continue; o.updateMatrixWorld(true); this.grid!.add(o); }
+    this.gridDone = L.length;
   }
   public coverAt(x: number, z: number): number {
     let c = 0;
@@ -288,6 +314,7 @@ export class WorldSceneBuilder {
     this.terrain?.dispose(); this.terrain = null;
     this.assets.releaseGpu();
     this.obHash.clear(); this.platHash.clear(); this.lods = []; this.reserve = []; this.layout = EMPTY_LAYOUT;
+    this.grid = null; this.gridDone = 0;
     this.platforms = []; this.obstacles = []; this.submergedSnags = []; this.floats = []; this.lampPower = []; this.clears = []; this.beam = null; this.aurora = null;
   }
 
@@ -336,6 +363,7 @@ export class WorldSceneBuilder {
     trait.marks?.(this.stage(rng));
     if (trait.beam) this.addBeam(trait.beam[0] * this.side, trait.beam[1], trait.beam[2]);
     this.spawnPoint.y = this.sampleSurfaceWithRocks(this.spawnPoint.x, this.spawnPoint.z);
+    this.grid = new SolidGrid(this.extent, (x, z) => this.sampleSurfaceWithRocks(x, z)); this.solidify();
     this.layout = buildZones({
       biome: this.biomeId, seed: this.seed, side: this.side, look, rng, extent: this.extent, spawn: this.spawnPoint, isles: this.isles, mats: this.mats, bare: !!trait.bare, port: trait.port,
       surface: (x, z) => this.sampleSurfaceWithRocks(x, z), ground: (x, z) => this.y(x, z), blocked: (x, z, y) => this.blocked(x, z, y),
@@ -344,8 +372,9 @@ export class WorldSceneBuilder {
     });
     this.placeRocks(rng);
     this.placeSnags(rng);
+    this.solidify();
     this.placePlants(rng);
-    this.nav = this.makeNav(2.5);
+    this.nav = this.makeNav(this.layout.small ? 0.25 : 2.5); // lối đi bên hông tàu chỉ rộng nửa mét
     this.waterNav = new NavGrid(this.extent, 5, (x, z) => this.y(x, z) < -1.1 && this.platformAt(x, z) < -1 && !this.blocked(x, z, -0.6));
     this.layout.settle(this.nav, this.spawnPoint);
     this.updateLod(this.spawnPoint.x, this.spawnPoint.z);
@@ -364,6 +393,7 @@ export class WorldSceneBuilder {
       if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return false;
       const y = this.sampleSurfaceWithRocks(x, z);
       if (y < -0.35 || this.blocked(x, z, y)) return false;
+      if (this.layout.small) return true; // boong tàu phẳng, sát mép vẫn đi được
       const dx = this.sampleSurfaceWithRocks(x + 1, z) - y, dz = this.sampleSurfaceWithRocks(x, z + 1) - y;
       return Math.abs(dx) < 1.15 && Math.abs(dz) < 1.15;
     });
@@ -620,7 +650,7 @@ export class WorldSceneBuilder {
       k.cyl('metal', 0.045, 0.04, 0.4, [s * 2.7, 1.68, -3.2], 0x888888); k.bar('plain', [s * 2.7, 1.7, -3.2], [s * 4.6, 4.2, -2.6], 0.014, 0x222222);
     }
     this.finish(k, 0, 0, 0);
-    this.prop('crate', 0.6, -2.2, 1.48, -4.4, 0.2); this.prop('drum', 0.85, 2.4, 1.48, -5, 0); this.prop('plastic_crate', 0.35, 2.2, 1.48, -2.2, 0.3); this.prop('fishing_supplies', 0.42, -1.9, 1.48, -1.6, -0.4); this.prop('lifebuoy', 0.7, 1.95, 2.3, -5.92, 0);
+    this.prop('crate', 0.6, -2.2, 1.48, -4.4, 0.2); this.prop('drum', 0.85, 1.2, 1.48, -5.2, 0); this.prop('plastic_crate', 0.35, 2.2, 1.48, -2.2, 0.3); this.prop('fishing_supplies', 0.42, -1.9, 1.48, -1.6, -0.4); this.prop('lifebuoy', 0.7, 0.3, 2.3, -5.92, 0);
     this.plat(0, -5, 5.6, 13, 1.48); this.plat(0, 2.4, 3.8, 2.4, 1.48); this.plat(0, 3.8, 1.8, 1, 1.48);
     this.wall(0, -8, 4, 4, 0, 1.4, 3.9);
     this.lamp(3.1, 3.4, -4, 40); this.lamp(-3.1, 3.4, -4, 40);
@@ -877,7 +907,8 @@ export class WorldSceneBuilder {
       if (!list.length) continue;
       if (d.wood) { let m = this.leafMats.get('bark' + d.bark); if (!m) { m = this.barkMat.clone(); (m as THREE.MeshStandardMaterial).vertexColors = false; (m as THREE.MeshStandardMaterial).color.setHex(d.bark).multiplyScalar(1.5); this.leafMats.set('bark' + d.bark, m); } scatter(this.worldGroup, d.wood, m, list, { cell: size, shadow: near, reflect }); }
       if (d.leaf) { const lk = d.leafKind + d.leafColor; let m = this.leafMats.get(lk); if (!m) this.leafMats.set(lk, (m = foliageMaterial(d.leafKind, d.leafColor, d.sway))); scatter(this.worldGroup, d.leaf, m, list, { cell: size, shadow: near, vary: 0.45, reflect }); }
-      if (near) for (const p of list) if (d.trunkR > 0) this.solid(p.x, p.z, Math.max(0.16, d.trunkR * p.s), p.y - 1, p.y + d.height * p.s * (kind === 'bamboo' ? 0.7 : 0.55), false, d.height * p.s > 4 && kind !== 'palm' && kind !== 'birch');
+      if (near && d.wood && this.grid) { let pts = this.roots.get(d.wood); if (!pts) this.roots.set(d.wood, (pts = SolidGrid.low(d.wood))); for (const p of list) this.grid.stamp(pts, p.x, p.y, p.z, p.s, p.r); }
+      if (near) for (const p of list) if (d.trunkR > 0) this.solid(p.x, p.z, Math.max(0.16, d.trunkR * p.s), p.y - 1, p.y + Math.max(2.8, d.height * p.s * (kind === 'bamboo' ? 0.7 : 0.55)), false, d.height * p.s > 4 && kind !== 'palm' && kind !== 'birch');
     }
   }
   private bushesAt(items: Placement[], near: boolean) { const before = this.worldGroup.children.length; this.trees('bush', items, 3, false, near ? 34 : 130, !near); if (near) this.lodSince(before, 0, 130); if (near) for (const p of items) this.solid(p.x, p.z, 0.62 * p.s, p.y - 0.5, p.y + 1.02 * p.s, true); }

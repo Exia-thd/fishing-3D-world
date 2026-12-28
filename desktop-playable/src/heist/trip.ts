@@ -70,6 +70,7 @@ export class Trip {
     if (freshMap) { for (const s of this.skiffs) this.discard(s.obj); this.skiffs = []; }
     if (!this.skiffs.length) this.skiffs = W.layout.boats.map((b, i) => { const obj = W.buildProp(k => xuongBaLa(k, [0x6a5238, 0x4f6a72, 0x7a4a36][i % 3]), true); this.group.add(obj); return { obj, x: b.x, z: b.z, ry: b.ry, v: 0 }; });
     else this.skiffs.forEach((s, i) => { const b = W.layout.boats[i]; if (b) Object.assign(s, { x: b.x, z: b.z, ry: b.ry, v: 0 }); });
+    W.movers = this.skiffs;
     for (const t of this.trash) this.discard(t.m); this.trash = []; this.trashTotal = 0; this.heist = null;
     if (prog.state.penalty === 'labour') this.setupLabour();
     else if (prog.state.penalty === 'heist') this.setupHeist();

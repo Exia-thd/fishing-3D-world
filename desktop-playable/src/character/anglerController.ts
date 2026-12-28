@@ -2,6 +2,7 @@ import { NO_PERKS, PerkFx } from '../progress/perks';
 import * as THREE from 'three';
 import { FishingPhysicsEngine, simulateCastPreview } from '../physics/fishingPhysics';
 import type { WorldSceneBuilder } from '../world/worldBuilder';
+import { STEP } from '../world/solidGrid';
 import type { RealisticAssetManager } from '../assets/assetManager';
 import type { FishBatch } from '../fish/fishMesh';
 import type { HideSpot } from '../world/zones';
@@ -465,7 +466,7 @@ export class NarakaAnglerController {
     const fast = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && f > 0 && this.stamina > 2;
     b.v += (f * (fast ? 5.5 : 4) - b.v) * (1 - Math.exp(-(f ? 0.9 : 0.6) * dt)); b.ry += turn * dt * (0.55 + Math.min(1, Math.abs(b.v) * 0.3) * 0.5);
     const nx = b.x + Math.sin(b.ry) * b.v * dt, nz = b.z + Math.cos(b.ry) * b.v * dt, q = this.world.walkBounds;
-    if (nx > q.minX && nx < q.maxX && nz > q.minZ && nz < q.maxZ && this.world.sampleTerrainHeight(nx + Math.sin(b.ry) * 1.4, nz + Math.cos(b.ry) * 1.4) < -0.4 && !this.world.blocked(nx, nz, 0)) { this.velocity = { x: (nx - b.x) / dt, z: (nz - b.z) / dt }; b.x = nx; b.z = nz; } else { b.v *= 0.4; this.velocity = { x: 0, z: 0 }; }
+    if (nx > q.minX && nx < q.maxX && nz > q.minZ && nz < q.maxZ && this.world.sampleTerrainHeight(nx + Math.sin(b.ry) * 1.4, nz + Math.cos(b.ry) * 1.4) < -0.4 && !(this.hullHits(nx, nz, b) && !this.hullHits(b.x, b.z, b))) { this.velocity = { x: (nx - b.x) / dt, z: (nz - b.z) / dt }; b.x = nx; b.z = nz; } else { b.v *= 0.4; this.velocity = { x: 0, z: 0 }; }
     this.stamina = THREE.MathUtils.clamp(this.stamina + (fast ? -7 : 13) * dt, 0, 100); if (this.stamina > 33) this.exhausted = false;
     const wave = this.world.waveHeight(b.x, b.z);
     b.obj.position.set(b.x, wave + 0.04, b.z); b.obj.rotation.set(-b.v * 0.008, b.ry, turn * 0.03);
@@ -477,12 +478,14 @@ export class NarakaAnglerController {
     this.grounded = true; this.animate(dt, 0); this.updateRod(dt, mouse); this.tickCamera(dt, look, keys.has('AltLeft') || keys.has('AltRight'));
   }
 
+  /** Mũi, giữa và đuôi xuồng có đụng cọc, thuyền khác, bè cá không. */
+  private hullHits(x: number, z: number, b: Skiff) { const s = Math.sin(b.ry), c = Math.cos(b.ry); return [1.5, 0, -1.3].some(d => this.world.bumps(x + s * d, z + c * d, -0.45, b)); }
   private startSwim() { this.swimming = true; this.isCrouching = false; this.rollTimer = 0; this.putAway(); this.onSplashIn?.(this.velY < -3 ? 1.4 : 0.6); this.onNoise?.(this.velY < -3 ? 18 : 6); this.velY = 0; this.grounded = true; }
   private swim(dt: number, vel: THREE.Vector3, keys: Set<string>) {
     const pos = this.root.position, b = this.world.walkBounds;
     const go = (x: number, z: number) => {
       const s = this.world.sampleSurfaceWithRocks(x, z);
-      if (this.world.blocked(x, z, 0)) return false;
+      if (this.world.bumps(x, z, s > -0.1 ? s : pos.y + 0.25) && !this.world.trapped(pos.x, pos.z, pos.y + 0.25)) return false;
       if (s > -0.1) { if (s - pos.y > (this.diving ? 0 : 3.2) || (s > 0.35 && !keys.has('Space'))) return false; this.swimming = this.diving = false; pos.set(x, s, z); if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } return true; }
       pos.x = x; pos.z = z; return true;
     };
@@ -527,10 +530,11 @@ export class NarakaAnglerController {
     const pos = this.root.position;
     this.isClimbing = false;
     const tryStep = (nx: number, nz: number) => {
-      const surf = this.world.sampleSurfaceWithRocks(nx, nz);
+      const surf = this.world.footing(nx, nz, pos.y);
       if (surf < -1.0) { if (this.world.layout.small) return false; pos.x = nx; pos.z = nz; if (pos.y < 0.4 || !this.grounded) { if (pos.y < 0.1) this.startSwim(); } return true; } // quá thắt lưng thì bơi
-      if (this.world.blocked(nx, nz, pos.y)) return false;
       const up = surf - pos.y;
+      // Đang kẹt sẵn trong vật (vừa bị đẩy, vừa xuống xuồng) thì cho bước ra
+      if (this.world.bumps(nx, nz, Math.max(pos.y, up <= 2 ? surf : pos.y)) && !this.world.trapped(pos.x, pos.z, pos.y)) return false;
       if (up <= 0.55) { pos.x = nx; pos.z = nz; return true; }
       if (up <= 2.0 && (keys.has('Space') || !this.grounded)) {
         this.isClimbing = true;
@@ -544,7 +548,7 @@ export class NarakaAnglerController {
     const b = this.world.walkBounds;
     const nx = THREE.MathUtils.clamp(pos.x + vel.x * dt, b.minX, b.maxX), nz = THREE.MathUtils.clamp(pos.z + vel.z * dt, b.minZ, b.maxZ);
     if (vel.lengthSq() > 0 && !tryStep(nx, nz) && !tryStep(nx, pos.z)) tryStep(pos.x, nz);
-    const ground = this.world.sampleSurfaceWithRocks(pos.x, pos.z);
+    const foot = this.world.footing(pos.x, pos.z, pos.y, STEP), ground = foot < Infinity ? foot : pos.y; // vật cao quá tầm lưới: đứng yên trên đó
     if (ground < -1.0 && pos.y < -0.6 && !this.world.layout.small) { this.startSwim(); return; }
     if (!this.isClimbing) {
       this.velY -= 17 * dt;

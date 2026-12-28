@@ -6,7 +6,7 @@ Bản chính là `desktop-playable` (Three.js + Electron). Bản Unity trong `As
 
 ## Chơi
 
-Mở `release-win-x64\v8.3.0\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+Mở `release-win-x64\v8.3.1\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
 
 ## Một chuyến câu trộm
 

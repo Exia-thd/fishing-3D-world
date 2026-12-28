@@ -17,6 +17,7 @@ const P = 12, map = i => ['maps.mjs', String(i), String(P)], chase = (...b) => [
 const waves = [
   [['feel.mjs']], [['heist.mjs'], ['skills.mjs']],
   [['guards.mjs'], ['catch.mjs'], ['pursuit.mjs']], [['scuffle.mjs'], ['patrol.mjs'], ['reach.mjs']],
+  ...[['SEAsiaMekong,AmazonCongo,MangroveEstuary', 'TropicalCoralReef,NorthAmericaTemperate,AlpineMountainStream'], ['EuropeanCarpRiver,NordicFjord,ArcticIceTundra', 'SurfAndRock,OffshorePelagic,UrbanHarbor']].flatMap(l => ['clip.mjs', 'stuck.mjs'].map(f => l.map(b => [f, b]))),
   [['leak.mjs'], ['rhythm.mjs'], ['fightcam.mjs']],
   ...Array.from({ length: P / 2 }, (_, i) => [map(i * 2 + 1), map(i * 2 + 2)]),
   ...['SEAsiaMekong NordicFjord', 'UrbanHarbor ArcticIceTundra', 'AmazonCongo SurfAndRock', 'AlpineMountainStream MangroveEstuary', 'EuropeanCarpRiver TropicalCoralReef', 'NorthAmericaTemperate'].map(l => l.split(' ').map(b => chase(b))),

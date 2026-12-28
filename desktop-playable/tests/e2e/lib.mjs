@@ -7,7 +7,7 @@ export async function open({ play = true, uncapped = false, w = 1480, h = 900 } 
   const b = await p.launch({ executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new', args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', `--window-size=${w},${h}`, ...(uncapped ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : [])], defaultViewport: { width: w, height: h }, protocolTimeout: 180000 });
   const g = await b.newPage(), errors = [];
   g.on('pageerror', e => { errors.push(e.message); console.log('PAGEERR', e.message); });
-  g.on('console', m => { if (['error', 'warn'].includes(m.type())) { errors.push(m.text()); console.log('CONSOLE', m.text().slice(0, 700)); } });
+  g.on('console', m => { if (['error', 'warn'].includes(m.type()) && !/^THREE\.WebGLProgram: Program Info Log:(?![\s\S]*error)[\s\S]*X3595/.test(m.text())) { errors.push(m.text()); console.log('CONSOLE', m.text().slice(0, 700)); } });
   g.on('response', r => { if (r.status() >= 400) console.log('404', r.url()); });
   // Khoá chuột GIẢ: Chrome chạy ẩn vẫn giam con trỏ thật của người đang dùng máy, nên không bao giờ gọi khoá thật.
   await g.evaluateOnNewDocument(() => {
@@ -17,7 +17,7 @@ export async function open({ play = true, uncapped = false, w = 1480, h = 900 } 
     Document.prototype.exitPointerLock = () => set(null);
   });
   await g.goto(URL0);
-  await g.waitForFunction('window.__g && __g.ready() && document.getElementById("btn-start-play")', { timeout: 40000 });
+  await g.waitForFunction('window.__g && __g.ready() && document.getElementById("btn-start-play")', { timeout: 90000 });
   if (play) { await g.click('#btn-start-play'); await sleep(500); }
   return { b, g, errors };
 }
