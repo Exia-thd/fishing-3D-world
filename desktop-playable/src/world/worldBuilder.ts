@@ -171,6 +171,8 @@ export class WorldSceneBuilder {
     };
     this.ringTex = mkCircle(true);
     this.dropTex = mkCircle(false);
+    // Một gợn ẩn giữ sẵn bộ shader: không có nó thì con cá quẫy đầu tiên làm khựng gần 100 ms.
+    const keep = new THREE.Mesh(this.ringGeo, this.ringMat(0)); keep.visible = false; keep.position.y = -90; scene.add(keep);
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(260 * 3).fill(-50), 3));
     this.drops = new THREE.Points(g, new THREE.PointsMaterial({ map: this.dropTex, color: 0xe8f4f8, size: 0.16, transparent: true, opacity: 0.72, depthWrite: false }));
     this.drops.frustumCulled = false;
@@ -280,9 +282,10 @@ export class WorldSceneBuilder {
   }
 
   // ───── Hiệu ứng mặt nước ─────
+  private ringMat(op: number) { return new THREE.MeshBasicMaterial({ map: this.ringTex, color: 0xdcecf2, transparent: true, opacity: op * 0.78, depthWrite: false }); }
   private ring(x: number, z: number, r0: number, life: number, grow: number, op: number) {
     if (this.rings.length > 40) return;
-    const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ map: this.ringTex, color: 0xdcecf2, transparent: true, opacity: op * 0.78, depthWrite: false }));
+    const m = new THREE.Mesh(this.ringGeo, this.ringMat(op));
     m.position.set(x, 0.035, z);
     m.scale.setScalar(r0);
     m.renderOrder = 11;
@@ -362,6 +365,8 @@ export class WorldSceneBuilder {
     ]);
     if (token !== this.token) return false;
 
+    // Dựng một mạch mất 2–4 giây, nên cứ xong một phần lại nhường cho giao diện và tiếng máy xe. Khung hình chính đang tắt nên không ai đọc bản đồ dở dang.
+    const busy = async () => { await new Promise(r => setTimeout(r)); return token !== this.token; };
     this.clearWorld();
     this.look = look;
     this.trait = trait;
@@ -376,6 +381,7 @@ export class WorldSceneBuilder {
     if (['SEAsiaMekong', 'AmazonCongo', 'NorthAmericaTemperate', 'EuropeanCarpRiver'].includes(map.biomeId) && (shape.width ?? 182) > 140 && !shape.isles?.some(i => i[3] >= 4)) shape.isles = [...(shape.isles ?? []), [-105 * this.side, 74, 17, 5]];
     this.isles = shape.isles ?? [];
     this.field = new HeightField((x, z) => analyticHeight(this.biomeId, x, z, this.seed, look.depth, shape), this.extent);
+    if (await busy()) return false;
     const rng = makeRng(this.seed + 11);
 
     const tint = new THREE.Color(look.tint ?? map.waterTintHex).lerp(new THREE.Color(map.waterTintHex), 0.25);
@@ -388,31 +394,39 @@ export class WorldSceneBuilder {
     ground.rough.layers.set(REFLECT_ONLY_LAYER);
     this.worldGroup.add(ground.group, ground.rough);
 
+    if (await busy()) return false;
     this.spawnPoint.set(0, 0, -5.5);
     this.walkBounds = { minX: this.extent.minX + 2, maxX: this.extent.maxX - 2, minZ: this.extent.minZ + 2, maxZ: this.extent.maxZ - 2 };
     this.buildLandmarks(rng, map);
     this.isleTrees(rng);
     trait.marks?.(this.stage(rng));
+    if (await busy()) return false;
     this.roofs = []; this.thin = []; this.passes = []; this.fences.clear();
     const chase = this.chaseHost(rng); let garden: { x: number; z: number }[] = [];
     if (trait.chase === 'village') garden = buildVillage(chase);
     if (trait.beam) this.addBeam(trait.beam[0] * this.side, trait.beam[1], trait.beam[2]);
     this.spawnPoint.y = this.sampleSurfaceWithRocks(this.spawnPoint.x, this.spawnPoint.z);
     this.grid = new SolidGrid(this.extent, (x, z) => this.sampleSurfaceWithRocks(x, z)); this.solidify();
+    if (await busy()) return false;
     this.layout = buildZones({
       biome: this.biomeId, seed: this.seed, side: this.side, look, rng, extent: this.extent, spawn: this.spawnPoint, isles: this.isles, mats: this.mats, bare: !!trait.bare, port: trait.port,
       surface: (x, z) => this.sampleSurfaceWithRocks(x, z), ground: (x, z) => this.y(x, z), blocked: (x, z, y) => this.blocked(x, z, y), paved: (x, z) => this.canopyAt(x, z) || this.roads.has(`${Math.floor(x)},${Math.floor(z)}`),
       finish: (k, x, y, z, ry, float) => this.finish(k, x, y, z, ry, float), solid: (x, z, r, y0, y1, soft) => this.solid(x, z, r, y0, y1, soft), plat: (x, z, w, d, y, ry) => this.plat(x, z, w, d, y, ry),
       wall: (x, z, w, d, ry, y0, y1) => this.wall(x, z, w, d, ry, y0, y1), keep: (x, z, r) => { this.reserve.push([x, z, r]); }, tufts: items => this.tufts(items), snag: (x, y, z) => { this.submergedSnags.push(new THREE.Vector3(x, y, z)); }
     });
+    if (await busy()) return false;
     if (garden.length) this.gardenTrees(garden, rng);
     buildYards(chase, trait.chase);
+    if (await busy()) return false;
     this.placeRocks(rng);
     this.placeSnags(rng);
     this.solidify();
+    if (await busy()) return false;
     this.placePlants(rng);
+    if (await busy()) return false;
     this.nav = this.makeNav(this.layout.small ? 0.25 : 2.5); this.seal(); // lối đi bên hông tàu chỉ rộng nửa mét
     this.waterNav = new NavGrid(this.extent, 5, (x, z) => this.y(x, z) < -1.1 && this.platformAt(x, z) < -1 && !this.blocked(x, z, -0.6));
+    if (await busy()) return false;
     this.layout.settle(this.nav, this.spawnPoint);
     this.updateLod(this.spawnPoint.x, this.spawnPoint.z);
     this.lamps.forEach((l, i) => { if (this.lampPower[i] === undefined) l.position.set(0, -80, 0); });

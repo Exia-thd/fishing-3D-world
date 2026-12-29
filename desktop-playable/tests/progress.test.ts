@@ -4,6 +4,7 @@ import type { SpeciesRecord } from '../src/data/dataLoader';
 import { freshSave, parseSave, SaveStore } from '../src/save/saveStore';
 import { buildLoadouts, LURE_SHOP } from '../src/progress/catalog';
 import { isNight, Progression, questsFor, quotaFor } from '../src/progress/progression';
+import { Coach, type HintKey } from '../src/ui/coach';
 import { DIFFICULTIES, perkFx, perkPrice, PERKS } from '../src/progress/perks';
 import type { CatchRecord } from '../src/ecosystem/ecosystem';
 
@@ -103,6 +104,11 @@ describe('tiến trình', () => {
     const bad = parseSave(JSON.stringify({ ...old, heat: { a: 'x', b: 99 }, stash: { a: 5 }, night: 'hỏng', penalty: 'gì đó', heldSlot: 77, clock: NaN, debt: -4 }));
     expect(bad).toMatchObject({ cashVnd: 7654321, heat: { b: 3 }, stash: {}, penalty: '', heldSlot: 3, debt: 0 });
     expect(parseSave(JSON.stringify(s))).toEqual(s);
+  });
+  it('chữ nhắc lúc cá cắn và kéo cá không bao giờ ẩn, chữ khác thì ẩn dần', () => {
+    let t = 0; const c = new Coach(store(), () => t), run = (k: HintKey) => Array.from({ length: 20 }, () => { t += 60; return c.show(k); });
+    for (const k of ['bite', 'run', 'lean', 'tired', 'shake'] as HintKey[]) expect(run(k).every(Boolean)).toBe(true);
+    expect(run('cast').filter(Boolean)).toHaveLength(3);
   });
   it('ghi kỷ lục cá nhân', () => {
     const p = new Progression(store());

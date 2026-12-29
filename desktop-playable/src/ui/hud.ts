@@ -130,7 +130,7 @@ export class Hud {
     const bite = p.phase === 'BiteWindow';
     this.on('h-bite', bite && this.coach.show('bite'));
     if (bite) {
-      this.set('h-bite-t', p.active.lure.hookType === 'CircleHook' ? 'Cá cắn! Giữ chuột trái, thu đều tay' : 'Cá cắn! Bấm chuột phải');
+      this.set('h-bite-t', p.active.lure.hookType === 'CircleHook' ? 'Cá cắn! Giữ <kbd>Chuột trái</kbd> thu đều' : 'Cá cắn! Bấm <kbd>Chuột phải</kbd> để giật');
       this.bar('h-bite-b', p.biteTimer / p.biteWindowSec);
     }
     const f = p.fight;
@@ -247,7 +247,7 @@ export class Hud {
     else if (p.phase === 'Idle' || p.phase === 'ChargingCast') { if (this.coach.show('cast')) t = p.phase === 'Idle' ? 'Giữ chuột trái để ném' : 'Thả chuột để ném · chuột phải để hủy'; }
     else if (p.phase === 'LureInWater') {
       if (fish.following) { if (this.coach.show('follow')) t = `Có cá bám theo mồi: ${RHYTHM_VI[fish.heroRhythm]}`; }
-      else if (p.nibbleTimer > 0) t = this.coach.show('follow') ? 'Cá đang rỉa, đợi phao chìm hẳn' : '';
+      else if (p.nibbleTimer > 0) t = 'Cá đang rỉa, đợi phao chìm hẳn';
       else if (this.coach.show('work')) t = 'Chuột trái: thu dây · chuột phải: nhấp mồi · <kbd>X</kbd> thu nhanh, cất cần';
     } else if (p.fight && fish.heroLandable) t = '<kbd>E</kbd> Vớt cá';
     else if (p.fight && !this.coach.always) {

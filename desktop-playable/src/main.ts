@@ -247,6 +247,19 @@ async function bootstrap() {
   const heatNow = () => (prog.state.penalty === 'heist' ? 3 : prog.heatOf(current.mapId));
   const applyPerks = () => { angler.fx = guards.fx = prog.fx; guards.tune = prog.difficulty; angler.rain01 = eco.rain01; fishSys.biteMult = prog.fx.trait.bite ?? 1; fishSys.bigBonus = prog.fx.trait.big ?? 0; if (prog.fx.intel >= 1) trip.knowsWatched = true; };
   const difficultyChanged = () => { applyPerks(); void guards.spawnForMap(heatNow()).then(() => trip.begin(false)); };
+  /** Vẽ thử mọi vật kể cả vật sau lưng và vật đang ẩn vì ở xa, để hình khối và ảnh lên card đồ hoạ trước khi vào chơi, không dồn vào khung đầu tiên. */
+  const uploadAll = async () => {
+    const seen = new Set<string>(), todo: THREE.Mesh[] = [];
+    scene.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || Array.isArray(m.material)) return; const k = m.geometry.uuid + m.material.uuid; if (!seen.has(k)) { seen.add(k); todo.push(m); } });
+    for (let i = 0; i < todo.length; i += 60) { // từng nhóm một, để cảnh xe máy còn chen được vào card đồ hoạ
+      const part = todo.slice(i, i + 60).map(m => ({ m, v: m.visible, c: m.frustumCulled }));
+      for (const p of part) { p.m.visible = true; p.m.frustumCulled = false; }
+      draw();
+      for (const p of part) { p.m.visible = p.v; p.m.frustumCulled = p.c; }
+      await new Promise(r => setTimeout(r));
+    }
+    fresh = true;
+  };
   const loadMap = async (map: MapManifestRecord) => {
     loading = true;
     angler.releaseInput();
@@ -277,6 +290,7 @@ async function bootstrap() {
     compileBoth(scene);
     const programs = (renderer.info.programs ?? []) as unknown as { isReady(): boolean }[], t0 = performance.now();
     while (performance.now() - t0 < 15000 && !programs.every(p => p.isReady())) await new Promise(r => setTimeout(r, 12));
+    await uploadAll();
     guards.warm(draw);
     loading = false;
   };
@@ -599,13 +613,13 @@ async function bootstrap() {
   }
 
   if (new URLSearchParams(location.search).has('debug')) {
-    Object.assign(window, { __g: { THREE, renderer, scene, camera, physics, eco, world, fishSys, angler, guards, trip, prog, store, sonar, sky, prints, setCharacter, watchClock, settleDawn, rest, penaltyPanel, maps, species, loadMap, travel, assets, keys, mouse, pressed, menus, hud, coach, audio, step, draw, finishCatch, fps: () => fps, res: () => res, ready: () => !loading } });
+    Object.assign(window, { __g: { THREE, renderer, scene, camera, physics, eco, world, fishSys, angler, guards, trip, prog, store, sonar, sky, prints, ride, setCharacter, watchClock, settleDawn, rest, penaltyPanel, maps, species, loadMap, travel, assets, keys, mouse, pressed, menus, hud, coach, audio, step, draw, finishCatch, fps: () => fps, res: () => res, ready: () => !loading } });
   }
 
   eco.timeOfDay = prog.state.clock;
   hud.load(current.displayNameVI, 55);
   await loadMap(current); ready = true; prog.checkUnlocks();
-  setTimeout(() => compileBoth(world.warmUp()), 300);
+  setTimeout(() => { compileBoth(world.warmUp()); ride.warm({ map: current, anglerName: '', timeOfDay: eco.timeOfDay, rain01: 1 }); }, 300);
   sonar.render(sonarCtx, sonarInput()); // vẽ thử một lần khi màn che còn hiện, lần đầu trong lúc chơi khỏi khựng
   hud.load('Xong', 100);
 
@@ -660,7 +674,7 @@ async function bootstrap() {
     const openMapsCount = maps.filter(m => prog.canVisit(m, maps)).length;
     t.innerHTML = `
       <div class="title-top">
-        <div class="title-meta"><span>v8.4.1</span><span>Cấp ${prog.state.level}</span><b>${formatVnd(prog.state.cashVnd)}</b><span>Đồ hoạ: ${qualLabel[cfg.quality]}</span></div>
+        <div class="title-meta"><span>v8.4.2</span><span>Cấp ${prog.state.level}</span><b>${formatVnd(prog.state.cashVnd)}</b><span>Đồ hoạ: ${qualLabel[cfg.quality]}</span></div>
         <button data-t="settings" title="Mở cài đặt (O)">⚙ Cài đặt<kbd>O</kbd></button>
         <button data-t="fs" title="Toàn màn hình (F11)">${fs ? '🗗 Cửa sổ' : '⛶ Toàn màn hình'}</button>
         <button data-t="mute" title="Bật/tắt âm thanh">${cfg.volume > 0 ? '🔊' : '🔇'}</button>
