@@ -2,26 +2,31 @@ import type { WorldSceneBuilder } from '../world/worldBuilder';
 import { HIDE_VI } from '../world/zones';
 
 export interface MapMarks { player: { x: number; z: number; yaw: number }; watched: number; heat: number; stashed: (i: number) => number; guards?: { x: number; z: number }[] }
+/** Vẽ đất, nước, cây, nhà, hàng rào của bản đồ đang chơi; dùng chung cho bản đồ giấy và bản đồ tròn. Cả hai trục đều lật: phía nước ở trên. */
+export function layGround(g: CanvasRenderingContext2D, W: WorldSceneBuilder, s: number, shade: (y: number, slope: number, n: number) => [number, number, number], ink: { tree: string; built: string; fence: string }) {
+  const e = W.extent, cw = g.canvas.width, ch = g.canvas.height, X = (x: number) => cw - (x - e.minX) * s, Y = (z: number) => ch - (z - e.minZ) * s;
+  const img = g.createImageData(cw, ch), d = img.data;
+  for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) {
+    const x = e.minX + (cw - i) / s, z = e.minZ + (ch - j) / s, y = W.sampleTerrainHeight(x, z), k = (j * cw + i) * 4;
+    const c = shade(y, (W.sampleTerrainHeight(x + 2, z) - y) * 9, ((i * 7919 + j * 104729) % 13) - 6);
+    d[k] = c[0]; d[k + 1] = c[1]; d[k + 2] = c[2]; d[k + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  g.fillStyle = ink.tree; for (const o of W.obstacles) if (o.tree) { g.beginPath(); g.arc(X(o.x), Y(o.z), 2.4 * s, 0, 7); g.fill(); }
+  g.fillStyle = ink.built;
+  for (const p of W.platforms) { if (p.hw > 60) continue; g.save(); g.translate(X(p.x), Y(p.z)); g.rotate(-p.ry); g.fillRect(-p.hw * s, -p.hd * s, Math.max(2, p.hw * 2 * s), Math.max(2, p.hd * 2 * s)); g.restore(); }
+  g.fillStyle = ink.fence; for (const [x, z] of W.fenceMarks) g.fillRect(X(x) - 0.8, Y(z) - 0.8, 1.6, 1.6);
+}
 /** Bản đồ giấy vẽ từ chính địa hình đang chơi: bờ nước, khu, lối thoát, chỗ nấp, hốc giấu. */
 export function drawPaperMap(c: HTMLCanvasElement, W: WorldSceneBuilder, m: MapMarks) {
   const e = W.extent, L = W.layout, w = e.maxX - e.minX, h = e.maxZ - e.minZ, g = c.getContext('2d')!;
   const s = Math.min(1120 / w, 430 / h), cw = c.width = Math.round(w * s), ch = c.height = Math.round(h * s);
   // Nhìn từ trên xuống, nước ở phía trên: người chơi quay mặt ra nước thì phải là bên phải... trục x phải lật lại.
   const X = (x: number) => cw - (x - e.minX) * s, Y = (z: number) => ch - (z - e.minZ) * s;
-  const img = g.createImageData(cw, ch), d = img.data;
-  for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) {
-    const x = e.minX + (cw - i) / s, z = e.minZ + (ch - j) / s, y = W.sampleTerrainHeight(x, z), k = (j * cw + i) * 4, n = ((i * 7919 + j * 104729) % 13) - 6;
-    const slope = (W.sampleTerrainHeight(x + 2, z) - y) * 9;
-    let r: number, gg: number, b: number;
-    if (y < 0) { const q = Math.min(1, -y / 7); r = 148 - 46 * q; gg = 172 - 36 * q; b = 166 - 20 * q; if (y > -0.5) { r = 96; gg = 108; b = 98; } }
-    else { const q = Math.min(1, y / 22); r = 219 - 26 * q + slope; gg = 206 - 34 * q + slope; b = 168 - 34 * q + slope; }
-    d[k] = r + n; d[k + 1] = gg + n; d[k + 2] = b + n; d[k + 3] = 255;
-  }
-  g.putImageData(img, 0, 0);
-  g.fillStyle = 'rgba(60, 84, 48, .3)'; for (const o of W.obstacles) if (o.tree) { g.beginPath(); g.arc(X(o.x), Y(o.z), 2.4 * s, 0, 7); g.fill(); }
-  g.lineWidth = 2; g.strokeStyle = 'rgba(80, 60, 34, .8)'; g.fillStyle = 'rgba(80, 60, 34, .8)';
-  for (const p of W.platforms) { if (p.hw > 60) continue; g.save(); g.translate(X(p.x), Y(p.z)); g.rotate(-p.ry); g.fillRect(-p.hw * s, -p.hd * s, Math.max(2, p.hw * 2 * s), Math.max(2, p.hd * 2 * s)); g.restore(); }
-  g.fillStyle = 'rgba(96, 62, 34, .55)'; for (const [x, z] of W.fenceMarks) g.fillRect(X(x) - 0.8, Y(z) - 0.8, 1.6, 1.6);
+  layGround(g, W, s, (y, slope, n) => {
+    if (y < 0) { const q = Math.min(1, -y / 7); return y > -0.5 ? [96 + n, 108 + n, 98 + n] : [148 - 46 * q + n, 172 - 36 * q + n, 166 - 20 * q + n]; }
+    const q = Math.min(1, y / 22); return [219 - 26 * q + slope + n, 206 - 34 * q + slope + n, 168 - 34 * q + slope + n];
+  }, { tree: 'rgba(60, 84, 48, .3)', built: 'rgba(80, 60, 34, .8)', fence: 'rgba(96, 62, 34, .55)' });
   const dot = (x: number, z: number, r: number, col: string) => { g.fillStyle = col; g.beginPath(); g.arc(X(x), Y(z), r, 0, 7); g.fill(); g.strokeStyle = '#2a241a'; g.lineWidth = 1; g.stroke(); };
   for (const q of L.hides) { dot(q.x, q.z, q.roof ? 4.5 : 4, q.roof ? '#6d5a92' : '#6f8f45'); }
   L.stashes.forEach((q, i) => { g.fillStyle = m.stashed(i) ? '#c8601f' : '#8a6a44'; g.strokeStyle = '#2a241a'; const x = X(q.x), y = Y(q.z); g.beginPath(); g.moveTo(x, y - 7); g.lineTo(x + 6, y + 5); g.lineTo(x - 6, y + 5); g.closePath(); g.fill(); g.stroke(); });

@@ -21,6 +21,7 @@ import type { Panel } from './heist/trip';
 import { HIDE_VI } from './world/zones';
 import { Trip } from './heist/trip';
 import { drawPaperMap } from './ui/paperMap';
+import { MiniMap } from './ui/miniMap';
 import { SaveStore } from './save/saveStore';
 import { formatVnd, isNight, Progression } from './progress/progression';
 import { applyLoadouts } from './progress/catalog';
@@ -68,7 +69,7 @@ async function bootstrap() {
     world, angler, guards, prog, physics, eco, fish: fishSys, scene, mapId: () => current.mapId,
     toast: (m, k, sec) => hud.toast(m, k, sec), panel: p => showPanel(p),
     sound: k => ({ coin: () => audio.playCoin(), grab: () => audio.playGrab(), free: () => audio.playFree(), throw: () => audio.playThrow(), land: () => audio.playSplash(0.5), pick: () => audio.playPick(), tug: () => audio.playTug(), fall: () => audio.playFall(), zap: () => audio.playZap(), hiss: () => audio.playHiss(), voice: () => audio.playVoice(), radio: () => audio.playRadio() })[k](),
-    loadoutChanged: () => applyLoadouts(physics, prog.state), openMap: () => openMenu('maps'), reload: () => void travel(current)
+    loadoutChanged: () => applyLoadouts(physics, prog.state), openMap: () => openMenu('maps'), reload: () => void travel(current), regroup: () => void guards.spawnForMap(heatNow(), Math.random(), angler.root.position.clone())
   });
   fishSys.richAt = (x, z) => { let b = 0, d0 = 1e9; for (const q of world.layout.zones) { const d = Math.hypot(q.x - x, q.z - z); if (d < d0) { d0 = d; b = q.rich; } } return b; };
   applyLoadouts(physics, prog.state);
@@ -172,7 +173,7 @@ async function bootstrap() {
     coach.landed();
     audio.playCatchFanfare();
     angler.showCatch(singleFish(rec.species, rec.morph, rec.lengthCm / 100), rec.lengthCm / 100);
-    hud.card(rec, out);
+    hud.card(rec, { ...out, valueVnd: prog.saleValue(out.valueVnd, current.mapId) });
   };
   const finishCatch = (keep: boolean) => {
     if (!shown) return;
@@ -197,9 +198,19 @@ async function bootstrap() {
   guards.onTracks = () => { if (coach.show('tracks')) hud.toast('Đất ướt in dấu chân, họ đang lần theo! Lội nước, đi trên sàn hoặc đi khom là đứt dấu.', 'warn', 6); };
   // ───── Đêm, chỉ tiêu và màn phạt ─────
   const queue: Panel[] = [];
+  const slowHud = () => hud.slow({ map: current.displayNameVI, eco, p: physics, fish: fishSys, angler, guards, prog, trip, mapId: current.mapId });
+  const mini = new MiniMap();
+  /** Người gác chỉ hiện khi đang đuổi hoặc lục tìm mình, hoặc nhờ nâng cấp Tai mắt, kỹ năng dò thám. */
+  const miniMarks = () => {
+    const hot = guards.alarmed, me = angler.root.position, all = guards.guards.map(q => q.root.position);
+    const near = (r: number) => all.filter(q => Math.hypot(q.x - me.x, q.z - me.z) < r);
+    const chasers = hot ? [...(guards.drone.flying ? [guards.drone.pos] : []), ...(guards.boat.active ? [guards.boat.pos] : [])] : [];
+    return { me, yaw: angler.yaw, watched: trip.knowsWatched ? guards.watchedExit : -1, hot, guards: hot || trip.skill.revealT > 0 ? all : prog.fx.intel >= 3 ? near(45) : [], chasers, skiffs: world.movers.filter(q => q !== angler.skiff), stashed: (i: number) => prog.stashOf(`${current.mapId}:${i}`).length > 0 };
+  };
   const showPanel = (p: Panel) => {
     if (hud.panelOpen) { queue.push(p); return; }
     clearInput(); document.exitPointerLock();
+    slowHud(); // thời gian sắp dừng: tiền và chỉ tiêu sau bảng phải là số mới
     hud.panel(p, () => { const n = queue.shift(); if (n) showPanel(n); else setTimeout(() => { if (!hud.panelOpen) lock(); }); });
   };
   const penaltyPanel = () => showPanel({
@@ -290,6 +301,7 @@ async function bootstrap() {
     compileBoth(scene);
     const programs = (renderer.info.programs ?? []) as unknown as { isReady(): boolean }[], t0 = performance.now();
     while (performance.now() - t0 < 15000 && !programs.every(p => p.isReady())) await new Promise(r => setTimeout(r, 12));
+    mini.build(world);
     await uploadAll();
     guards.warm(draw);
     loading = false;
@@ -602,7 +614,8 @@ async function bootstrap() {
     if (title) return;
     hud.fast(dt, physics, trip, guards);
     updateMarks();
-    if ((hudT += dt) >= 0.1) { hudT = 0; hud.slow({ map: current.displayNameVI, eco, p: physics, fish: fishSys, angler, guards, prog, trip, mapId: current.mapId }); }
+    if ((hudT += dt) >= 0.1) { hudT = 0; slowHud(); }
+    if (prog.state.settings.miniMap && (tick & 1)) mini.draw(hud.el('h-mini') as HTMLCanvasElement, world, miniMarks());
     if (hud.sonarVisible && (sonarT += dt) >= 0.1) {
       sonarT = 0;
       sonar.render(sonarCtx, sonarInput());
@@ -674,7 +687,7 @@ async function bootstrap() {
     const openMapsCount = maps.filter(m => prog.canVisit(m, maps)).length;
     t.innerHTML = `
       <div class="title-top">
-        <div class="title-meta"><span>v8.4.2</span><span>Cấp ${prog.state.level}</span><b>${formatVnd(prog.state.cashVnd)}</b><span>Đồ hoạ: ${qualLabel[cfg.quality]}</span></div>
+        <div class="title-meta"><span>v8.5.0</span><span>Cấp ${prog.state.level}</span><b>${formatVnd(prog.state.cashVnd)}</b><span>Đồ hoạ: ${qualLabel[cfg.quality]}</span></div>
         <button data-t="settings" title="Mở cài đặt (O)">⚙ Cài đặt<kbd>O</kbd></button>
         <button data-t="fs" title="Toàn màn hình (F11)">${fs ? '🗗 Cửa sổ' : '⛶ Toàn màn hình'}</button>
         <button data-t="mute" title="Bật/tắt âm thanh">${cfg.volume > 0 ? '🔊' : '🔇'}</button>

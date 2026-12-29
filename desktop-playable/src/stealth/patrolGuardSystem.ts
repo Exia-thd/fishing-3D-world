@@ -118,8 +118,8 @@ export class PatrolGuardSystem {
   private clear() { for (const g of this.guards) { g.human.dispose(); this.group.remove(g.root); } this.guards = []; for (const f of this.fans) { f.g = null; f.m.visible = false; } }
 
   /** `heat` 0..3: độ nóng của vùng này sau mấy lần bị lộ. */
-  public async spawnForMap(heat = 0, seed = Math.random()) {
-    const token = ++this.token, L = this.world.layout, S = this.world.spawnPoint;
+  public async spawnForMap(heat = 0, seed = Math.random(), S: P2 = this.world.spawnPoint) {
+    const token = ++this.token, L = this.world.layout;
     this.calm(); this.wary = 0; this.grace = L.small ? 6 : 10; this.cooldown = 3; this.sack = null;
     const gltf = await this.assets.loadPerson('guard');
     if (token !== this.token) return;
@@ -131,6 +131,7 @@ export class PatrolGuardSystem {
     const order = L.routes.map((_, i) => i).sort((a, b) => (b === R - 1 ? 1 : 0) - (a === R - 1 ? 1 : 0) || hyp(L.routes[a][0], S) - hyp(L.routes[b][0], S)), routes = R ? Array.from({ length: n }, (_, i) => L.routes[order[i % R]]) : [];
     // Mỗi chuyến có một lối thoát bị canh, nên đường về hôm nay chưa chắc là đường về hôm qua.
     this.watchedExit = L.small || L.exits.length < 3 || this.fx.trait.freeExits ? -1 : Math.floor(seed * L.exits.length) % L.exits.length;
+    if (this.watchedExit >= 0 && hyp(L.exits[this.watchedExit], S) < 25) this.watchedExit = (this.watchedExit + 1) % L.exits.length; // không canh đúng chỗ người chơi vừa giao cá
     if (heat >= 1 && this.watchedExit >= 0) { const e = L.exits[this.watchedExit], pts: P2[] = []; for (let a = 0; a < 4; a++) { const k = this.world.nav.nearest(e.x + Math.cos(a * 1.57) * 11, e.z + Math.sin(a * 1.57) * 11, 3); if (k >= 0) pts.push(this.world.nav.at(k)); } if (pts.length > 1) routes[routes.length - 1] = pts; }
     routes.forEach((route, id) => {
       const root = new THREE.Group(), human = new Humanoid(gltf, true);
@@ -153,9 +154,9 @@ export class PatrolGuardSystem {
   private calm() { this.alertMeter01 = 0; this.globalState = 'Patrol'; this.chaseT = 0; this.searchT = 0; this.intel.age = 999; this.inspect = null; this.burned = null; for (const g of this.guards) { g.mood = 'patrol'; g.aware = 0; g.todo = []; g.poke = 0; g.pokeAt = null; g.goal = null; g.path = []; g.stun = 0; if (g.fall >= 0 || g === this.holder) this.standUp(g); } this.holder = null; }
   private torchOf(g: Guard) { return g.root.children.find(o => (o as THREE.Mesh).geometry === TORCH)!; }
   private standUp(g: Guard) { g.fall = -1; g.human.root.rotation.x = 0; g.human.root.position.set(0, 0, 0); this.torchOf(g).visible = true; }
-  /** Sau khi bị bắt hoặc thoát hẳn: ai về chỗ nấy, cho người chơi vài giây thở. Ai đang ở sát bến thì về đầu xa của tuyến, chứ không đứng cạnh mà làm ngơ. */
-  public stand(sec = 12) {
-    this.calm(); const S = this.world.spawnPoint;
+  /** Sau khi bị bắt hoặc thoát hẳn: ai về chỗ nấy, cho người chơi vài giây thở. Ai đang ở sát người chơi (`S`) thì về đầu xa của tuyến, chứ không đứng cạnh mà làm ngơ. */
+  public stand(sec = 12, S: P2 = this.world.spawnPoint) {
+    this.calm();
     if (sec > 0 && !this.world.layout.small) for (const g of this.guards) if (hyp(g.root.position, S) < 45) {
       let s = 0; g.route.forEach((p, i) => { if (hyp(p, S) > hyp(g.route[s], S)) s = i; });
       const p = g.route[s]; g.root.position.set(p.x, this.world.sampleSurfaceWithRocks(p.x, p.z), p.z); g.wp = (s + 1) % g.route.length; g.wait = 0; g.sx = p.x; g.sz = p.z;

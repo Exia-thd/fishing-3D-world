@@ -136,6 +136,9 @@ export class Progression {
   }
   public get basketValue() { return this.state.basket.reduce((a, f) => a + f.valueVnd, 0); }
   public get basketKg() { return this.state.basket.reduce((a, f) => a + f.weightKg, 0); }
+  /** Giá thật lúc bán ở đây: tính cả mức khó, mối quen và vùng đang truy quét. Chỗ nào ghi tiền cá cũng phải dùng số này. */
+  public saleMult(mapId: string) { return (this.heatOf(mapId) >= 3 ? 2 : 1) * this.difficulty.price * this.fx.sell; }
+  public saleValue(vnd: number, mapId: string) { return Math.round(vnd * this.saleMult(mapId)); }
   /** Bán cả giỏ ở lối thoát. Tiền về túi mình, đồng thời tính vào chỉ tiêu đêm nay. */
   public sellBasket(mult = 1): number {
     const v = Math.round(this.basketValue * mult);

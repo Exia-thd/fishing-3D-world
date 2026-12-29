@@ -57,7 +57,7 @@ export interface SaveData {
   stash: Record<string, BasketFish[]>;
   /** Đang bị rượt ở bản đồ nào; tắt game giữa chừng thì vùng đó nóng thêm. */
   hunted: string;
-  settings: { relaxed: boolean; difficulty: number; character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; hintsAlways: boolean; quickKeys: boolean; juice: boolean; quality: 'very_low' | 'medium' | 'high' | 'ultra'; mouseSens: number; invertY: boolean };
+  settings: { relaxed: boolean; difficulty: number; character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; hintsAlways: boolean; quickKeys: boolean; miniMap: boolean; juice: boolean; quality: 'very_low' | 'medium' | 'high' | 'ultra'; mouseSens: number; invertY: boolean };
 }
 
 const KEY = 'abyssal_horizon_save_v2';
@@ -69,7 +69,7 @@ export function freshSave(): SaveData {
     records: {}, basket: [], upgrades: { rod: [0, 0, 0, 0], reel: [0, 0, 0, 0], line: [0, 0, 0, 0] },
     perks: {}, unlocked: [], stats: {}, ownedLures: [], slotLure: ['', '', '', ''], lastMapId: 'MAP_001', coach: {}, lossStreak: 0,
     clock: 16.5, night: { n: 0, active: false, delivered: 0, quota: 800000, begged: false }, debt: 0, misses: 0, heldSlot: -1, penalty: '', heat: {}, stash: {}, hunted: '',
-    settings: { relaxed: false, difficulty: 1, character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8, hintsAlways: false, quickKeys: true, juice: true, quality: 'high', mouseSens: 1.0, invertY: false }
+    settings: { relaxed: false, difficulty: 1, character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8, hintsAlways: false, quickKeys: true, miniMap: true, juice: true, quality: 'high', mouseSens: 1.0, invertY: false }
   };
 }
 

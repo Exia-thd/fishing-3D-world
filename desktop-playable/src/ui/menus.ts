@@ -193,6 +193,7 @@ export class Menus {
         ${chk('holdToReel', 'Giữ chuột trái để thu dây (bỏ chọn: bấm để bật tắt)')}
         ${chk('cameraOnlyLockOn', 'Khoá góc nhìn theo phao / cá khi bật phím `')}
         ${chk('hintsAlways', 'Luôn hiện chỉ dẫn phím và bảng thông số')}
+        ${chk('miniMap', 'Hiện bản đồ tròn ở góc phải màn hình')}
         ${chk('quickKeys', 'Hiện bảng phím nhanh bên phải màn hình (phím H)')}
         ${chk('juice', 'Khựng hình lúc đóng lưỡi, quay chậm khi cá lớn nhảy')}
         ${chk('freeRoam', 'Đi tự do mọi bản đồ (bỏ qua yêu cầu cấp)')}
@@ -212,7 +213,7 @@ export class Menus {
     if (k === 'fov') { s.fov = Number(t.value); t.parentElement!.querySelector('output')!.textContent = `${s.fov}°`; }
     else if (k === 'volume') { s.volume = Number(t.value) / 100; t.parentElement!.querySelector('output')!.textContent = `${t.value}%`; }
     else if (k === 'mouseSens') { s.mouseSens = Number(t.value) / 100; t.parentElement!.querySelector('output')!.textContent = `${t.value}%`; }
-    else if (k === 'reflections' || k === 'autoRes' || k === 'holdToReel' || k === 'cameraOnlyLockOn' || k === 'freeRoam' || k === 'relaxed' || k === 'hintsAlways' || k === 'quickKeys' || k === 'juice' || k === 'invertY') s[k] = t.checked;
+    else if (k === 'reflections' || k === 'autoRes' || k === 'holdToReel' || k === 'cameraOnlyLockOn' || k === 'freeRoam' || k === 'relaxed' || k === 'hintsAlways' || k === 'quickKeys' || k === 'miniMap' || k === 'juice' || k === 'invertY') s[k] = t.checked;
     this.h.prog.saveSettings();
     if (k === 'reflections' && this.h.graphicsChanged) void this.h.graphicsChanged().then(() => this.render());
     else this.h.settingsChanged();

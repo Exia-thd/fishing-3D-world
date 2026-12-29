@@ -10,7 +10,7 @@ ok('18 giờ là mở đêm mới', await ev(() => __g.prog.state.night.active &
 await ev(() => { const G = __g, e = G.world.layout.exits[0]; G.prog.state.basket = G.fishOf(3, 4); G.put(e.x, e.z); }); await sleep(200); await shot('exit');
 const c0 = await ev(() => __g.prog.state.cashVnd); await g.keyboard.down('KeyE'); ok('giữ E thoát', await until(() => document.querySelector('#h-panel.on'))); await g.keyboard.up('KeyE'); await sleep(150); await shot('sold');
 ok('bán được và tính chỉ tiêu', await ev(c => { const s = __g.prog.state; return s.cashVnd === c + 1200000 && s.night.delivered === 1200000 && !s.basket.length; }, c0)); await pick(1);
-ok('về lại bến', await ev(() => __g.angler.root.position.distanceTo(__g.world.spawnPoint) < 2));
+ok('bán xong đứng nguyên chỗ', await ev(() => { const p = __g.angler.root.position; return __g.world.layout.exits.some(e => Math.hypot(e.x - p.x, e.z - p.z) < 4); }));
 // hốc giấu cá
 await ev(() => { const G = __g, s = G.world.layout.stashes[0]; G.prog.state.basket = G.fishOf(2, 3); G.put(s.x, s.z); }); await sleep(150); await key('KeyE'); await sleep(120); const hid = await ev(() => __g.prog.state.basket.length); await key('KeyE'); await sleep(120); ok('giấu rồi lấy lại cá', hid === 0 && await ev(() => __g.prog.state.basket.length === 2));
 // chui chỗ nấp, nín thở

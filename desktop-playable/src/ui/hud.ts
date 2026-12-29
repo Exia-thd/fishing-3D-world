@@ -27,6 +27,7 @@ const HTML = `
   <div class="tr">
     <div class="purse"><b id="h-cash"></b><span id="h-basket"></span></div>
     <div class="lvl"><span id="h-lvl"></span><i><u id="h-xp"></u></i></div>
+    <canvas class="mini" id="h-mini" width="264" height="264"></canvas>
     <div class="sonar" id="h-sonar">
       <canvas id="sonar-canvas" width="272" height="150"></canvas>
       <div class="sonar-row"><span id="h-sonar-mode"></span><span id="h-sonar-n"></span></div>
@@ -161,7 +162,7 @@ export class Hud {
     this.on('h-quests', all || this.showQuests || this.questPeek > 0);
     this.set('h-quests', st.quests.map(q => `<div class="q ${q.completed ? 'done' : ''}"><span>${esc(q.desc)}</span><b>${q.completed ? 'xong' : `${q.progress}/${q.target}`}</b></div>`).join(''));
     this.set('h-cash', formatVnd(st.cashVnd));
-    this.set('h-basket', st.basket.length ? `Giỏ ${st.basket.length} con · ${formatVnd(prog.basketValue)}` : 'Giỏ trống');
+    this.set('h-basket', st.basket.length ? `Giỏ ${st.basket.length} con · bán được ${formatVnd(prog.saleValue(prog.basketValue, s.mapId))}` : 'Giỏ trống');
     this.set('h-lvl', `Cấp ${st.level}`);
     this.bar('h-xp', st.xp / (st.level * 200));
 
@@ -196,6 +197,7 @@ export class Hud {
     this.set('h-slots', p.slots.map((l, i) => `<div class="slot ${i === p.activeSlotIdx ? 'act' : ''} ${i === st.heldSlot ? 'held' : ''}"><kbd>${i + 1}</kbd>${esc(l.slotName.split('(')[0].replace(/^[^:]*:\s*/, '').trim())}</div>`).join(''));
     const wet = p.phase === 'LureInWater' || p.phase === 'BiteWindow' || p.phase === 'FishHooked', sp = p.lastSpool;
     this.set('h-tackle', `<div>${esc(p.active.lure.name)}</div><div>${wet ? `Dây ra ${p.paidOutLineM.toFixed(0)} m · ` : ''}Côn ${sp.effectiveDragKg.toFixed(1)} kg</div>${sp.isDepletionWarning ? '<div class="bad">Sắp hết dây trong ống</div>' : ''}${sp.isOverheating ? `<div class="bad">Bố thắng nóng ${sp.dragTempC.toFixed(0)}°C</div>` : ''}${p.abrasionWear01 > 0.15 ? `<div class="bad">Dây xước ${(p.abrasionWear01 * 100).toFixed(0)}%</div>` : ''}`);
+    this.on('h-mini', st.settings.miniMap);
     this.on('h-sonar', this.showSonar && (all || (wet && !p.fight)));
     this.guide(p, fish, angler, chase, st.basket.length);
     this.on('h-quick', !angler.showingCatch && !angler.grip);
