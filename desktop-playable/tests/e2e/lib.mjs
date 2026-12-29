@@ -1,6 +1,8 @@
 import p from 'puppeteer-core';
 setTimeout(() => { console.log('QUÁ GIỜ'); process.exit(2); }, +(process.env.HAN ?? 75000)).unref();
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Bấm chơi rồi chờ đoạn chạy xe máy tới hồ kết thúc; trước đó game chưa nhận phím. */
+export async function start(g) { await g.click('#btn-start-play'); await g.waitForFunction(() => { const r = document.getElementById('ride-cutscene'); return !r || !r.classList.contains('on'); }, { timeout: 60000, polling: 100 }); await sleep(500); }
 export const URL0 = process.env.GAME_URL ?? 'http://localhost:4200/?debug';
 /** Mở game trong Chrome thật (GPU qua D3D11), chờ nạp xong. */
 /** Trời khoá ở quang mây để các bài đo tầm nhìn, tiếng động ra số ổn định; bài nào cần thời tiết thì truyền `sky`. */
@@ -20,6 +22,6 @@ export async function open({ sky = process.env.SKY ?? 'clear', play = true, unca
   await g.goto(URL0);
   await g.waitForFunction('window.__g && __g.ready() && document.getElementById("btn-start-play")', { timeout: 90000 });
   if (sky) await g.evaluate(s => { __g.eco.locked = true; __g.eco.setSky(s, true); }, sky);
-  if (play) { await g.click('#btn-start-play'); await sleep(500); }
+  if (play) await start(g);
   return { b, g, errors };
 }

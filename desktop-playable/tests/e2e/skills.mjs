@@ -1,9 +1,9 @@
 // Mức khó và nâng cấp bấm bằng chuột thật: đổi mức thì đổi số người gác, còn cá thì không đổi được, mua thì trừ tiền và có tác dụng thật. Có thư mục thì chụp hình.
-import { open, sleep } from './lib.mjs';
+import { start, open, sleep } from './lib.mjs';
 const out = process.argv[2], { b, g, errors } = await open({ play: false }), res = {}, ok = (n, v) => { res[n] = !!v; console.log(v ? 'ĐẠT ' : 'HỎNG', n); }, ev = (f, a) => g.evaluate(f, a), shot = n => out && g.screenshot({ path: `${out}/s_${n}.jpg`, type: 'jpeg', quality: 88 });
 const n = () => ev(() => __g.guards.guards.length), settle = async () => { for (let i = 0, a = -1; i < 40; i++) { const c = await n(); if (c && c === a) return c; a = c; await sleep(150); } return n(); };
 await shot('title'); await ev(() => { __g.prog.state.basket = []; }); const base = await settle(); await g.click('#title [data-d="3"]'); await sleep(300); const hard = await settle(); ok(`đổi mức ở màn hình đầu (${base} → ${hard} người)`, hard > base); await g.click('#title [data-d="1"]'); await sleep(300); ok('đổi về Vừa', await settle() === base);
-await g.click('#btn-start-play'); await sleep(400); await g.keyboard.press('KeyN'); await sleep(300); await shot('menu');
+await start(g); await sleep(400); await g.keyboard.press('KeyN'); await sleep(300); await shot('menu');
 const cash = await ev(() => __g.prog.state.cashVnd); await g.click('[data-a=perk][data-v=chay]'); await g.click('[data-a=perk][data-v=tai]'); await sleep(100);
 ok('mua hai món, trừ đúng tiền', await ev(() => __g.prog.state.cashVnd) === cash - 1000000); ok('tác dụng tới nhân vật và người gác', await ev(() => __g.angler.fx.run > 1 && __g.guards.fx.intel === 1 && __g.trip.knowsWatched)); ok('bậc 2 đòi cấp 2', await g.$eval('[data-a=perk][data-v=chay]', q => q.disabled));
 await ev(() => { __g.prog.state.basket = [{ speciesId: 'x', weightKg: 2, lengthCm: 40, morph: 'Normal', valueVnd: 100000 }]; __g.menus.show('skills'); }); ok('giỏ còn cá thì khoá mức khó', await g.$eval('[data-a=diff][data-v="3"]', q => q.disabled)); await ev(() => { __g.prog.state.basket = []; __g.menus.show('skills'); });

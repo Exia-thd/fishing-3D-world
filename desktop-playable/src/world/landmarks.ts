@@ -88,7 +88,9 @@ function addBridgeApproaches(k: Kit, ctx: LandmarkCtx | undefined, o: ApproachOp
       // Cầu đá ở bờ/nước: xây khối tường đá đặc hoặc trụ vòm nối tiếp
       if (o.stone) {
         const bot = Math.min(gB - 3.5, -8), midH = Math.max(2, ym - topOff - bot);
-        if (gB > -0.2) {
+        // Nhịp đầu trên bờ mà gầm còn cao quá đầu người thì để trống làm vòm chui, không thì dốc cầu cắt đôi bờ sông
+        const under = step === 0 && gA > -0.2 && nextY - topOff - Math.max(gA, gB) >= 1.8;
+        if (under) { /* lối chui */ } else if (gB > -0.2) {
           k.box('rock', span + 0.4, midH, o.deckW - 0.3, [xm, (ym - topOff + bot) / 2, 0], o.pierCol);
         } else {
           bridgePier(k, xB, nextY - topOff, gB, o.deckW, o.pierCol, false);
