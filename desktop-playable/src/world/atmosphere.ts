@@ -189,9 +189,9 @@ export class Atmosphere {
     scene.add(this.sun, this.sun.target, this.hemi);
   }
 
-  public setShadowQuality(level: 'medium' | 'high' | 'ultra') {
-    const res = level === 'ultra' ? 3072 : level === 'high' ? 2048 : 1536;
-    this.shadowSpan = level === 'ultra' ? 54 : level === 'high' ? 44 : 36;
+  public setShadowQuality(level: 'very_low' | 'medium' | 'high' | 'ultra') {
+    const res = level === 'ultra' ? 3072 : level === 'high' ? 2048 : level === 'medium' ? 1536 : 1024;
+    this.shadowSpan = level === 'ultra' ? 54 : level === 'high' ? 44 : level === 'medium' ? 36 : 26;
     const s = this.sun.shadow.camera;
     s.left = s.bottom = -this.shadowSpan; s.right = s.top = this.shadowSpan;
     s.updateProjectionMatrix();
@@ -239,16 +239,17 @@ export class Atmosphere {
 
     const useSun = elevDeg > -4;
     const dir = useSun ? this.sunDir.clone().setY(Math.max(this.sunDir.y, 0.12)).normalize() : moon;
-    this.sun.color.copy(useSun ? sunCol : C(0x9fb8e8));
-    this.sun.intensity = useSun ? 4.9 * (1 - cloud01 * 0.62) * (1 - 0.72 * Math.max(wx.rain, wx.fog * 0.75, wx.snow * 0.5)) * THREE.MathUtils.smoothstep(elevDeg, -4, 8) : 1.7 * night * (1 - 0.6 * wx.rain);
+    this.sun.color.copy(useSun ? sunCol : C(0x88a8dc));
+    this.sun.intensity = useSun ? 4.9 * (1 - cloud01 * 0.62) * (1 - 0.72 * Math.max(wx.rain, wx.fog * 0.75, wx.snow * 0.5)) * THREE.MathUtils.smoothstep(elevDeg, -4, 8) : 1.05 * night * (1 - 0.6 * wx.rain);
     // Bám theo người chơi nhưng nhảy theo ô texel để bóng không rung.
     const mapRes = Math.max(1024, this.sun.shadow.mapSize.width);
     const step = (this.shadowSpan * 2) / mapRes * 6, fx = Math.round(focus.x / step) * step, fz = Math.round((focus.z + 10) / step) * step;
     this.sun.target.position.set(fx, focus.y, fz);
     this.sun.position.copy(this.sun.target.position).addScaledVector(dir, 110);
-    this.hemi.color.copy(zen).lerp(hor, 0.42);
-    this.hemi.intensity = 0.28 + 0.72 * night + 0.35 * low * (1 - night) + 0.35 * wx.rain * day + wx.flash * 3.2;
-    this.exposure = 1.02 + night * 0.68 + low * (1 - night) * 0.22;
+    this.hemi.color.copy(zen).lerp(hor, 0.45);
+    this.hemi.groundColor.copy(C(0x3a4838).lerp(C(0x18222a), night));
+    this.hemi.intensity = 0.30 + 0.46 * night + 0.32 * low * (1 - night) + 0.35 * wx.rain * day + wx.flash * 3.2;
+    this.exposure = 1.02 + night * 0.44 + low * (1 - night) * 0.22;
     this.renderer.toneMappingExposure = this.exposure;
 
     // Ánh sáng môi trường chỉ nướng lại khi trời đổi đủ nhiều.
@@ -261,7 +262,7 @@ export class Atmosphere {
       this.env = this.pmrem.fromScene(this.skyScene, 0, 0.1, 10);
       this.renderer.toneMapping = tm;
       this.scene.environment = this.env.texture;
-      this.scene.environmentIntensity = 1.04;
+      this.scene.environmentIntensity = 0.96 - night * 0.28;
       old?.dispose();
     }
   }

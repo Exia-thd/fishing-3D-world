@@ -171,6 +171,12 @@ export class FishingAudioSynth {
     this.stepT -= dt * (0.9 + speed * 0.42);
     if (this.stepT <= 0) { this.stepT = 0.62; this.burst(crouch ? 0.02 : 0.05, 700, 160, 0.09); }
   }
+  /** Tiếng mái dầm gỗ khuấy nước êm ái khi chèo xuồng. */
+  public playPaddle(fast = false) {
+    if (!this.ctx || !this.master) return;
+    this.burst(fast ? 0.095 : 0.06, fast ? 950 : 720, 210, fast ? 0.28 : 0.34);
+    this.tone('sine', fast ? 145 : 120, 72, fast ? 0.032 : 0.02, 0.02, 0.16);
+  }
 
   public updateDcWhine(pitch01: number) {
     if (!this.ctx || !this.dcOsc || !this.dcGain) return;
@@ -207,6 +213,24 @@ export class FishingAudioSynth {
     if (a) { a.g.gain.setTargetAtTime(drone ? 0.05 * Math.pow(Math.max(0, 1 - drone.d / 75), 1.6) : 0, t, 0.15); if (drone) { a.p.pan.setTargetAtTime(drone.pan * 0.8, t, 0.1); a.o[0].frequency.setTargetAtTime(182 + Math.sin(t * 5) * 5, t, 0.05); a.f.frequency.setTargetAtTime(700 + 1500 * Math.max(0, 1 - drone.d / 60), t, 0.2); } }
     if (b) { b.g.gain.setTargetAtTime(boat ? 0.13 * Math.pow(Math.max(0, 1 - boat.d / 130), 1.5) : 0, t, 0.2); if (boat) { b.p.pan.setTargetAtTime(boat.pan * 0.8, t, 0.1); const k = 0.8 + boat.v * 0.09; b.o[0].frequency.setTargetAtTime(58 * k, t, 0.2); b.o[1].frequency.setTargetAtTime(61 * k, t, 0.2); b.o[2].frequency.setTargetAtTime(117 * k, t, 0.2); } }
     if (chase) { this.beatT -= dt; if (this.beatT <= 0) { this.beatT = near < 10 ? 0.44 : near < 25 ? 0.6 : 0.8; const v = near < 25 ? 0.2 : 0.12; this.tone('sine', 72, 42, v, 0, 0.13); this.tone('sine', 62, 38, v * 0.7, 0.16, 0.14); } } else this.beatT = 0;
+  }
+  /** Tiếng máy xe số 4 thì + tiếng gió lướt trong cảnh chạy xe tới hồ câu. */
+  public updateBike(speed01: number, rev: number) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const m = this.engine(2, [44, 88, 132], 'sawtooth', 360);
+    if (m) {
+      const on = speed01 > 0.01;
+      m.g.gain.setTargetAtTime(on ? 0.055 + rev * 0.05 : 0, t, on ? 0.08 : 0.16);
+      if (on) {
+        const k = 0.78 + rev * 1.15;
+        m.o[0].frequency.setTargetAtTime(44 * k, t, 0.07);
+        m.o[1].frequency.setTargetAtTime(88 * k, t, 0.07);
+        m.o[2].frequency.setTargetAtTime(132 * k, t, 0.07);
+        m.f.frequency.setTargetAtTime(240 + rev * 560, t, 0.09);
+      }
+    }
+    if (this.wind) this.wind.gain.setTargetAtTime(speed01 > 0.01 ? 0.03 + speed01 * 0.11 : 0, t, 0.15);
   }
   public playWhistle() { for (const at of [0, 0.42]) for (let i = 0; i < 6; i++) this.tone('sine', 2650 + (i % 2) * 190, 2700, 0.07, at + i * 0.045, 0.06); }
   public playRadio() { this.burst(0.06, 3400, 1800, 0.12); for (let i = 0; i < 7; i++) this.tone('square', 320 + Math.random() * 240, 300 + Math.random() * 160, 0.012, 0.14 + i * 0.1, 0.07); this.tone('sine', 1500, 1500, 0.03, 0.92, 0.08); }

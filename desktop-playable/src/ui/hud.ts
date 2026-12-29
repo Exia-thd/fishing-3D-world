@@ -61,6 +61,7 @@ const HTML = `
 </div>
 <div class="panel" id="h-panel"></div>
 <div id="menu-root"></div>
+<div id="gfx-load"><div class="gfx-box"><div class="gfx-spin"></div><div><b id="gfx-title">Đang áp dụng đồ hoạ…</b><span id="gfx-msg">Đang biên dịch ánh sáng & bóng đổ</span><i><u id="gfx-bar"></u></i></div></div></div>
 <div id="cover"><div class="cover-in"><h1 id="cover-title">Câu Trộm Cá</h1><p id="load-status">Đang nạp…</p><i class="cover-bar"><u id="load-bar"></u></i></div></div>`;
 
 export class Hud {
@@ -85,6 +86,13 @@ export class Hud {
 
   public load(msg: string, pct: number) { this.el('load-status').textContent = msg; this.el('load-bar').style.width = `${pct}%`; }
   public cover(on: boolean, title = '') { if (title) this.el('cover-title').textContent = title; this.el('cover').classList.toggle('off', !on); }
+  public gfxLoad(on: boolean, title = '', msg = '', pct = 0) {
+    const el = this.el('gfx-load');
+    if (title) this.el('gfx-title').textContent = title;
+    if (msg) this.el('gfx-msg').textContent = msg;
+    this.el('gfx-bar').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    el.classList.toggle('on', on);
+  }
   public visible(on: boolean) { this.on('hud', !on, 'hidden'); }
   public toast(msg: string, kind: ToastKind = 'info', sec = 4.2) { const t = this.el('hud-toast'); t.textContent = msg; t.className = `toast on ${kind}`; this.toastT = sec; }
   /** Lời người gác nói, chữ nhỏ dần theo khoảng cách. */

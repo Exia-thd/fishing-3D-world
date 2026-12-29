@@ -100,7 +100,16 @@ export class NarakaAnglerController {
   public coldWater = false;
   public onNoise?: (radiusM: number) => void;
   public onSplashIn?: (big: number) => void;
+  public onPaddle?: (pos: THREE.Vector3, power: number) => void;
   private stashedBySwim = false;
+
+  private oarPhase = 0;
+  private oarSide = -1; // -1 = mạn phải (-X), +1 = mạn trái (+X)
+  private oarSideSmooth = -1;
+  private oarActive = 0;
+  private oarDir = 1;
+  private oarDipped = false;
+  private skiffOar = new THREE.Group();
 
   private velY = 0;
   private rollTimer = 0;
@@ -182,7 +191,7 @@ export class NarakaAnglerController {
     this.pivot.copy(this.root.position).add(new THREE.Vector3(0, 1.55, 0));
   }
 
-  private leaveAll() { this.grip = null; this.swimming = this.diving = this.exhausted = this.frozen = this.hush = false; this.hidden = null; this.skiff = null; this.breath01 = 1; this.boostT = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.setBody(true); }
+  private leaveAll() { const ro = this.skiff?.obj.getObjectByName('restOar'); if (ro) ro.visible = true; this.skiffOar.visible = false; this.grip = null; this.swimming = this.diving = this.exhausted = this.frozen = this.hush = false; this.hidden = null; this.skiff = null; this.breath01 = 1; this.boostT = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.setBody(true); }
   private setBody(on: boolean) { if (this.human) this.human.root.visible = on; }
   private putAway() { if (this.physics.phase !== 'Idle') this.physics.resetToIdle(); if (!this.rodStashed) { this.rodStashed = true; this.stashedBySwim = true; } }
 
@@ -192,10 +201,19 @@ export class NarakaAnglerController {
     this.hidden = null; this.hush = false; this.setBody(true); this.root.position.set(h.ax, this.world.sampleSurfaceWithRocks(h.ax, h.az), h.az);
     if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; }
   }
-  public enterSkiff(b: Skiff) { this.skiff = b; this.swimming = this.diving = false; this.isCrouching = false; this.velY = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.root.rotation.y = b.ry; }
+  public enterSkiff(b: Skiff) {
+    this.skiff = b; this.swimming = this.diving = false; this.isCrouching = false; this.velY = 0;
+    if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; }
+    this.root.rotation.y = b.ry;
+    this.oarActive = 0; this.oarDipped = false;
+    const ro = b.obj.getObjectByName('restOar'); if (ro) ro.visible = false;
+  }
   /** Bước lên bờ gần nhất; quanh đó không có chỗ đứng thì nhảy xuống nước. */
   public leaveSkiff() {
-    const b = this.skiff; if (!b) return; this.skiff = null; b.v = 0;
+    const b = this.skiff; if (!b) return;
+    const ro = b.obj.getObjectByName('restOar'); if (ro) ro.visible = true;
+    this.skiffOar.visible = false;
+    this.skiff = null; b.v = 0;
     if (this.physics.phase !== 'Idle') this.physics.resetToIdle();
     for (let d = 1.2; d < 4; d += 0.4) for (let a = 0; a < 12; a++) { const x = b.x + Math.sin(a * 0.524) * d, z = b.z + Math.cos(a * 0.524) * d, y = this.world.sampleSurfaceWithRocks(x, z); if (y > -0.7 && y < 1.6 && !this.world.blocked(x, z, y)) { this.root.position.set(x, y, z); return; } }
     this.root.position.set(b.x + Math.cos(b.ry) * 1.3, -1, b.z - Math.sin(b.ry) * 1.3); this.onSplashIn?.(0.8);
@@ -340,6 +358,26 @@ export class NarakaAnglerController {
     this.marker = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.03, 6, 40).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true, opacity: 0.8 }));
     this.marker.visible = false;
     this.scene.add(this.marker);
+
+    // Mái dầm gỗ chèo xuồng ba lá (trục +Y từ bản mái tới tay cầm chữ T)
+    const wood = new THREE.MeshStandardMaterial({ color: 0x9b7248, roughness: 0.68, metalness: 0.03 });
+    const wetWood = new THREE.MeshStandardMaterial({ color: 0x6e4e2e, roughness: 0.42, metalness: 0.04 });
+    const gripMat = new THREE.MeshStandardMaterial({ color: 0x463426, roughness: 0.82 });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.02, 1.16, 10), wood);
+    shaft.position.y = 0.08; shaft.castShadow = true;
+    const tGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.13, 8), gripMat);
+    tGrip.rotation.z = Math.PI / 2; tGrip.position.y = 0.67; tGrip.castShadow = true;
+    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.16, 10), gripMat);
+    wrap.position.y = 0.06;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.045, 0.15, 8), wood);
+    neck.position.y = -0.46; neck.castShadow = true;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.46, 0.018), wetWood);
+    blade.position.y = -0.73; blade.castShadow = true;
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.34, 0.028), wood);
+    spine.position.y = -0.66;
+    this.skiffOar.add(shaft, tGrip, wrap, neck, blade, spine);
+    this.skiffOar.visible = false;
+    this.scene.add(this.skiffOar);
   }
 
   public markCastSpot() {
@@ -472,14 +510,31 @@ export class NarakaAnglerController {
     const nx = b.x + Math.sin(b.ry) * b.v * dt, nz = b.z + Math.cos(b.ry) * b.v * dt, q = this.world.walkBounds;
     if (nx > q.minX && nx < q.maxX && nz > q.minZ && nz < q.maxZ && this.world.sampleTerrainHeight(nx + Math.sin(b.ry) * 1.4, nz + Math.cos(b.ry) * 1.4) < -0.4 && !(this.hullHits(nx, nz, b) && !this.hullHits(b.x, b.z, b))) { this.velocity = { x: (nx - b.x) / dt, z: (nz - b.z) / dt }; b.x = nx; b.z = nz; } else { b.v *= 0.4; this.velocity = { x: 0, z: 0 }; }
     this.stamina = THREE.MathUtils.clamp(this.stamina + (fast ? (oar > 1 ? 0 : -7) : 13) * dt, 0, 100); if (this.stamina > 33) this.exhausted = false;
+
+    // Nhịp chèo mái dầm đồng bộ với W/S/A/D và tốc độ xuồng
+    const rowing = idle && (Math.abs(f) > 0.05 || Math.abs(turn) > 0.05);
+    if (turn > 0.05) this.oarSide = -1; // quẹo trái -> khua mái bên phải
+    else if (turn < -0.05) this.oarSide = 1; // quẹo phải -> khua mái bên trái
+    if (f < -0.05) this.oarDir = -1; else if (f > 0.05 || Math.abs(turn) > 0.05) this.oarDir = 1;
+    this.oarSideSmooth = damp(this.oarSideSmooth, this.oarSide, 7, dt);
+    this.oarActive = damp(this.oarActive, rowing ? 1 : 0, rowing ? 8 : 5, dt);
+    if (this.oarActive > 0.05) {
+      const strokeRate = fast ? 5.9 : Math.abs(f) > 0.05 ? 4.3 : 3.5;
+      this.oarPhase = (this.oarPhase + dt * strokeRate * this.oarDir) % (Math.PI * 2);
+      if (this.oarPhase < 0) this.oarPhase += Math.PI * 2;
+    }
+
+    const strokeSin = Math.sin(this.oarPhase);
+    const strokeRoll = this.oarActive * strokeSin * this.oarSideSmooth * 0.028;
     const wave = this.world.waveHeight(b.x, b.z);
-    b.obj.position.set(b.x, wave + 0.04, b.z); b.obj.rotation.set(-b.v * 0.008, b.ry, turn * 0.03);
-    this.root.position.set(b.x - Math.sin(b.ry) * 0.35, wave + 0.16, b.z - Math.cos(b.ry) * 0.35);
+    b.obj.position.set(b.x, wave + 0.04, b.z); b.obj.rotation.set(-b.v * 0.008, b.ry, turn * 0.035 + strokeRoll);
+    // Ngồi ngay trên tấm ván giữa xuồng (z = +0.06) thay vì đứng lướt trên đáy
+    this.root.position.set(b.x + Math.sin(b.ry) * 0.06, wave + 0.04, b.z + Math.cos(b.ry) * 0.06);
     const p = this.physics.phase, toLure = p === 'LureInWater' || p === 'BiteWindow' || p === 'FishHooked', d = this.physics.lurePos.clone().sub(this.root.position);
     this.root.rotation.y = this.lerpAngle(this.root.rotation.y, toLure ? Math.atan2(d.x, d.z) : p === 'Idle' ? b.ry : this.yaw, 1 - Math.exp(-7 * dt));
     if (pressed.has('KeyC') && idle) this.isCrouching = !this.isCrouching;
     this.updateStealthStats(dt, 0, false, 0, sunElevDeg); this.noiseRadiusM = 1.2 + Math.abs(b.v) * 1.3; this.surfaceLabel = 'Trên xuồng';
-    this.grounded = true; this.animate(dt, 0); this.updateRod(dt, mouse); this.tickCamera(dt, look, keys.has('AltLeft') || keys.has('AltRight'));
+    this.grounded = true; this.animate(dt, 0); this.updateRod(dt, mouse, fast); this.tickCamera(dt, look, keys.has('AltLeft') || keys.has('AltRight'));
   }
 
   /** Mũi, giữa và đuôi xuồng có đụng cọc, thuyền khác, bè cá không. */
@@ -601,8 +656,12 @@ export class NarakaAnglerController {
     const h = this.human;
     if (!h) return;
     const flat = this.swimming && speed > 0.3 ? 1 : 0; // bơi thì duỗi người nằm sấp trên mặt nước
-    h.root.rotation.x = damp(h.root.rotation.x, flat * 1.32, 6, dt); h.root.position.y = damp(h.root.position.y, flat * 1.12, 6, dt); h.root.position.z = damp(h.root.position.z, -flat * 0.9, 6, dt);
+    const seated = this.skiff ? 1 : 0;
+    h.root.rotation.x = damp(h.root.rotation.x, flat * 1.32, 6, dt);
+    h.root.position.y = damp(h.root.position.y, seated ? -0.46 : flat * 1.12, seated ? 12 : 6, dt);
+    h.root.position.z = damp(h.root.position.z, seated ? -0.04 : -flat * 0.9, seated ? 12 : 6, dt);
     if (this.swimming) h.play(flat ? 'jog' : 'walk', flat ? 0.75 : 0.5, 0.3);
+    else if (seated) h.play('idle', 0.85, 0.2);
     else if (this.rollTimer > 0) h.play('roll', h.duration('roll') / this.rollDuration, 0.08, true);
     else if (!this.grounded || this.isClimbing) h.play('jump_loop', 1, 0.15);
     else if (this.isCrouching) speed > 0.2 ? h.play('crouch_walk', speed / 1.5, 0.2) : h.play('crouch_idle', 1, 0.25);
@@ -611,19 +670,28 @@ export class NarakaAnglerController {
     else if (speed > 0.15) h.play('walk', speed / 1.45, 0.2);
     else h.play('idle', 1, 0.25);
     h.update(dt);
+    if (seated) {
+      const xAxis = new THREE.Vector3(Math.cos(this.root.rotation.y), 0, -Math.sin(this.root.rotation.y));
+      h.poseSeated(xAxis, UP, 1);
+    }
   }
 
-  /** Đặt cần, uốn thân và cho hai tay nắm cần đúng chỗ; sau đó mới chạy vật lý. */
-  private updateRod(dt: number, mouse: MouseState) {
+  /** Đặt cần hoặc mái chèo, uốn thân và cho hai tay nắm đúng chỗ; sau đó mới chạy vật lý. */
+  private updateRod(dt: number, mouse: MouseState, fastRow = false) {
     const p = this.physics, phase = p.phase, a = this.rodButtAnchor;
-    const low = this.isCrouching ? 0.38 : 0;
+    const onSkiff = !!this.skiff, rowingMode = onSkiff && phase === 'Idle';
+    const low = onSkiff ? 0.42 : this.isCrouching ? 0.38 : 0;
     this.strikeKick = Math.max(0, this.strikeKick - dt * 3.2);
     const kick = Math.sin(Math.min(1, this.strikeKick) * Math.PI);
 
     // [x (âm = bên phải), y, z, ngửa cần, xoay ngang]
     let t: [number, number, number, number, number] = [-0.17, 1.02, 0.24, -0.62, 0.05];
     let bend = 0, twist = 0;
-    if (phase === 'ChargingCast') {
+    if (rowingMode) {
+      const c = Math.cos(this.oarPhase), act = this.oarActive;
+      bend = 0.08 + act * 0.22 * c;
+      twist = act * (-this.oarSideSmooth * 0.18 * c);
+    } else if (phase === 'ChargingCast') {
       const u = p.castCharge01;
       t = [-0.24, 1.24 + u * 0.12, 0.2 - u * 0.14, -1.05 - u * 1.25, 0];
       bend = -0.12 * u; twist = -0.3 * u;
@@ -642,13 +710,13 @@ export class NarakaAnglerController {
     this.torsoBend = damp(this.torsoBend, bend, 9, dt);
     this.torsoTwist = damp(this.torsoTwist, twist, 9, dt);
 
-    const winding = phase === 'Winding', reeling = !this.rodStashed && (winding || (phase === 'LureInWater' || phase === 'BiteWindow' || phase === 'FishHooked') && (this.holdToReel ? mouse.lmbHeld : this.reelToggle));
+    const winding = phase === 'Winding', reeling = !this.rodStashed && !rowingMode && (winding || (phase === 'LureInWater' || phase === 'BiteWindow' || phase === 'FishHooked') && (this.holdToReel ? mouse.lmbHeld : this.reelToggle));
     if (reeling) this.reelSpin += dt * (winding ? 30 : phase === 'FishHooked' ? 9 : 12);
     this.reelCrank.rotation.x = this.reelSpin;
 
     // Khi lộn hoặc leo thì cầm cần sát người bằng một tay.
     const busy = this.rollTimer > 0 || this.isClimbing || (this.frozen && this.grip !== null);
-    this.armWeight = damp(this.armWeight, this.rodStashed || busy ? 0 : 1, 14, dt);
+    this.armWeight = damp(this.armWeight, this.rodStashed || busy || rowingMode ? 0 : 1, 14, dt);
     this.root.updateMatrixWorld(true);
     const h = this.human;
     if (h) {
@@ -663,6 +731,11 @@ export class NarakaAnglerController {
       }
     }
     const q = a.getWorldQuaternion(new THREE.Quaternion()), base = a.getWorldPosition(new THREE.Vector3());
+    if (onSkiff) {
+      this.updateSkiffOar(rowingMode, fastRow);
+    } else {
+      this.skiffOar.visible = false;
+    }
     if (h && this.armWeight > 0.02) {
       const axis = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
       const side = new THREE.Vector3(1, 0, 0).applyQuaternion(this.root.quaternion);
@@ -674,11 +747,69 @@ export class NarakaAnglerController {
 
     const feather = phase === 'LureInFlight' && mouse.rmbHeld ? 0.8 : 0;
     p.step(dt, base, q, feather, -10);
-    this.drawGear(base, q);
+    this.drawGear(base, q, rowingMode);
   }
 
-  private drawGear(base: THREE.Vector3, q: THREE.Quaternion) {
-    const p = this.physics, show = !this.rodStashed;
+  /** Điều khiển mái dầm gỗ: hai tay nắm chèo theo vòng kéo nước, lúc câu thì đặt gọn dọc mạn xuồng. */
+  private updateSkiffOar(inHand: boolean, fast: boolean) {
+    const b = this.skiff!;
+    this.skiffOar.visible = true;
+    if (!inHand) {
+      // Đang ném/dòng cá: đặt mái dầm nằm gọn dọc mạn xuồng
+      b.obj.updateMatrixWorld(true);
+      const p0 = new THREE.Vector3(0.32, 0.29, -0.55).applyMatrix4(b.obj.matrixWorld);
+      const p1 = new THREE.Vector3(0.41, 0.34, 0.95).applyMatrix4(b.obj.matrixWorld);
+      const upDir = p1.clone().sub(p0).normalize();
+      const side = new THREE.Vector3().crossVectors(upDir, UP).normalize();
+      const fwd = new THREE.Vector3().crossVectors(side, upDir).normalize();
+      this.skiffOar.position.copy(p0).addScaledVector(upDir, 0.73);
+      this.skiffOar.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, upDir, fwd));
+      this.oarDipped = false;
+      return;
+    }
+
+    const act = this.oarActive, sideS = this.oarSideSmooth;
+    const s = Math.sin(this.oarPhase), c = Math.cos(this.oarPhase);
+    const breath = Math.sin(this.clock * 1.9) * 0.018;
+    // Điểm tâm bản mái (y = -0.73) và đỉnh tay cầm (y = +0.67) trong hệ toạ độ nhân vật
+    const bladeRest = new THREE.Vector3(sideS * 0.56, 0.22 + breath, 0.26);
+    const topRest = new THREE.Vector3(-sideS * 0.06, 0.70 + breath, 0.36);
+    const bladeRow = new THREE.Vector3(sideS * (0.64 + 0.08 * Math.max(0, s)), -0.02 - 0.34 * s, 0.08 + 0.56 * c);
+    const topRow = new THREE.Vector3(sideS * (0.02 - 0.07 * c), 0.84 - 0.10 * s, 0.36 + 0.18 * c);
+
+    const pBlade = bladeRest.lerp(bladeRow, act).applyMatrix4(this.root.matrixWorld);
+    const pTop = topRest.lerp(topRow, act).applyMatrix4(this.root.matrixWorld);
+    const upDir = pTop.clone().sub(pBlade).normalize();
+    const boatFwd = new THREE.Vector3(Math.sin(b.ry), 0, Math.cos(b.ry));
+    const rightVec = new THREE.Vector3().crossVectors(upDir, boatFwd).normalize();
+    const fwdVec = new THREE.Vector3().crossVectors(rightVec, upDir).normalize();
+    this.skiffOar.position.copy(pBlade).addScaledVector(upDir, 0.73);
+    this.skiffOar.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(rightVec, upDir, fwdVec));
+
+    // Khi bản mái nhúng xuống mặt nước kéo ngược: tạo gợn sóng, tia nước và tiếng khuấy dầm
+    const dipped = act > 0.35 && s > 0.25;
+    if (dipped && !this.oarDipped) {
+      this.onPaddle?.(new THREE.Vector3(pBlade.x, 0.02, pBlade.z), fast ? 0.95 : 0.6);
+    }
+    this.oarDipped = dipped;
+
+    const h = this.human;
+    if (h) {
+      const charLeft = new THREE.Vector3(1, 0, 0).applyQuaternion(this.root.quaternion);
+      const down = new THREE.Vector3(0, -1, 0);
+      const lowHand: 'L' | 'R' = sideS < 0 ? 'R' : 'L';
+      const highHand: 'L' | 'R' = sideS < 0 ? 'L' : 'R';
+      const lowSign = lowHand === 'L' ? 1 : -1;
+      const highSign = highHand === 'L' ? 1 : -1;
+      const pLow = pBlade.clone().addScaledVector(upDir, 0.78);
+      const pHigh = pBlade.clone().addScaledVector(upDir, 1.32);
+      h.gripRod(lowHand, pLow, upDir, down.clone().addScaledVector(charLeft, lowSign * 0.85), 1, 0.95);
+      h.gripRod(highHand, pHigh, upDir.clone().negate(), down.clone().addScaledVector(charLeft, highSign * 0.85), 1, 0.9);
+    }
+  }
+
+  private drawGear(base: THREE.Vector3, q: THREE.Quaternion, hideForOar = false) {
+    const p = this.physics, show = !this.rodStashed && !hideForOar;
     this.rodHandle.visible = this.rodMesh.visible = this.line.visible = show;
     this.lureRoot.visible = show;
     const pts = p.lastElastica.localPositions;
@@ -850,7 +981,7 @@ export class NarakaAnglerController {
       boom = 4.1 + k * 0.6; shoulder = 1.05 + k * 0.1; height = 1.8; fov += this.physics.fight?.stage === 'Run' ? 4 : k * 2;
     }
     if (this.grip) { boom = this.grip.phase === 'free' ? 4 : 2.9; shoulder = 0; height = this.grip.phase === 'held' ? 1.05 : 1.2; fov -= 10; }
-    else if (this.hidden) { boom = 4.4; shoulder = 0.3; height = 1.9; } else if (this.swimming) { boom = 4; height = 2.1; } else if (this.skiff) { boom = Math.max(boom, 4.6); height += 0.3; }
+    else if (this.hidden) { boom = 4.4; shoulder = 0.3; height = 1.9; } else if (this.swimming) { boom = 4; height = 2.1; } else if (this.skiff) { boom = Math.max(boom, 4.3); height = Math.max(1.15, height - 0.18); }
     this.boom = damp(this.boom, boom, 6.5, dt);
     this.fov = damp(this.fov, fov, 6.5, dt);
 

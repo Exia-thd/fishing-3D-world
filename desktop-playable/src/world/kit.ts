@@ -109,11 +109,13 @@ export class Kit {
 // ───────────── Vật thể ─────────────
 
 /** Xuồng ba lá miền Tây: dài, mỏng, đáy bằng, hai đầu vuốt. */
-export function xuongBaLa(k: Kit, color = 0x7a5a3c) {
+export function xuongBaLa(k: Kit, color = 0x7a5a3c, withOar = true) {
   k.hull('planks', [[-2.3, 0.1, 0.42, 0.06, 0.3], [-1.6, 0.42, 0.33, 0.28, 0.02], [-0.6, 0.56, 0.28, 0.4, -0.06], [0.6, 0.56, 0.28, 0.4, -0.06], [1.6, 0.42, 0.33, 0.28, 0.02], [2.3, 0.1, 0.42, 0.06, 0.3]], color, 0x9a7a54);
   for (const z of [-1.1, 0.1, 1.2]) k.box('planks', 0.95 - Math.abs(z) * 0.14, 0.03, 0.24, [0, 0.21, z], 0x9a7a54);
-  k.bar('planks', [0.28, 0.27, -1.3], [0.42, 0.36, 1.0], 0.02, 0xb89a70);
-  k.box('planks', 0.15, 0.02, 0.5, [0.25, 0.26, -1.5], 0xb89a70, [0.04, 0.05, 0]);
+  if (withOar) {
+    k.bar('planks', [0.28, 0.27, -1.3], [0.42, 0.36, 1.0], 0.02, 0xb89a70);
+    k.box('planks', 0.15, 0.02, 0.5, [0.25, 0.26, -1.5], 0xb89a70, [0.04, 0.05, 0]);
+  }
 }
 
 /** Ghe máy đánh cá sơn xanh đỏ, mũi cao, có ca-bin. */

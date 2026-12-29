@@ -2,16 +2,134 @@ import * as THREE from 'three';
 import { ROCK_GAIN, type Kit, type V3 } from './kit';
 import { noise2 } from './terrain';
 
+/** Ngữ cảnh vị trí thế giới để công trình lớn (cầu, đập) tự kéo nhịp dẫn ăn khớp vào bờ/đồi. */
+export interface LandmarkCtx { x: number; y: number; z: number; ry: number; scale: number; yAt(lx: number, lz?: number): number }
 /** Công trình và địa hình nhận diện của từng nơi. Mặt trước quay về −z (phía người câu đứng). */
-type B = (k: Kit) => void;
+type B = (k: Kit, ctx?: LandmarkCtx) => void;
 const R0: V3 = [0, 0, 0];
 const ring = (n: number, r: number, fn: (x: number, z: number, a: number, i: number) => void, a0 = 0, a1 = Math.PI * 2) => { for (let i = 0; i < n; i++) { const a = a0 + (a1 - a0) * (i / (a1 - a0 > 6.2 ? n : n - 1)); fn(Math.cos(a) * r, Math.sin(a) * r, a, i); } };
 const windows = (k: Kit, w: number, h: number, z: number, cols: number, rows: number, y0: number, dy: number, s = 0.9, col = 0xffd9a0) => { for (let f = 0; f < rows; f++) for (let c = 0; c < cols; c++) k.box('glow', s, s * 1.4, 0.08, [-w / 2 + (c + 0.5) * (w / cols), y0 + f * dy, z], col); void h; };
 const hip = (k: Kit, mat: 'thatch' | 'iron' | 'plain', w: number, h: number, y: number, col: number, d = w) => { const g = new THREE.ConeGeometry(0.7071, 1, 4, 1); g.rotateY(Math.PI / 4); g.scale(w, h, d); g.translate(0, y + h / 2, 0); k.add(g, mat, col); };
 
+/** Đèn đường trên mặt cầu (cột mảnh + bóng đèn ấm). */
+const bridgeLamp = (k: Kit, x: number, y: number, z: number, poleH = 4.6) => {
+  const dir = z >= 0 ? -1 : 1;
+  k.bar('metal', [x, y, z], [x, y + poleH, z], 0.09, 0x626a70, 5);
+  k.bar('metal', [x, y + poleH, z], [x, y + poleH + 0.25, z + dir * 1.1], 0.06, 0x626a70, 4);
+  k.sphere('glow', 0.28, [x, y + poleH + 0.1, z + dir * 1.15], 0xffd890, 0.75);
+};
+/** Trụ cầu sâu tới đáy nước/đất + bệ cọc + xà mũ đỡ dầm. */
+const bridgePier = (k: Kit, x: number, topY: number, groundY: number, width: number, col: number, timber = false) => {
+  const botY = Math.min(groundY - 4, -18), h = topY - botY;
+  if (h <= 0.4) return;
+  if (timber) {
+    for (const z of [-width * 0.34, 0, width * 0.34]) k.cyl('bark', 0.36, 0.32, h, [x, (topY + botY) / 2, z], col, R0, 7);
+    k.box('planks', 0.9, 0.55, width * 0.94, [x, topY - 0.35, 0], col);
+    return;
+  }
+  const pw = Math.max(1.8, Math.min(2.6, width * 0.26));
+  k.box('concrete', pw, h, width * 0.68, [x, (topY + botY) / 2, 0], col);
+  k.box('concrete', pw + 0.9, 1.1, width * 0.96, [x, topY - 0.55, 0], col); // xà mũ trụ
+  if (groundY < 0.2) k.box('concrete', pw + 1.4, 2.2, width * 0.86, [x, 0.2, 0], 0x8f8c82); // bệ cọc chống va chạm mực nước
+};
+/** Đường dẫn và mố cầu tự động kéo dài ở hai đầu cầu cho tới khi cắm vững vào bờ/đồi, không bao giờ cụt giữa trời. */
+interface ApproachOpts {
+  halfL: number; deckY: number; deckW: number; deckH: number;
+  deckMat: 'concrete' | 'plain' | 'planks' | 'rock'; deckCol: number; pierCol: number; railCol: number;
+  spanLen?: number; grade?: number; minWaterY?: number; lamps?: boolean; timber?: boolean; stone?: boolean;
+}
+function addBridgeApproaches(k: Kit, ctx: LandmarkCtx | undefined, o: ApproachOpts) {
+  if (!ctx) return;
+  const span = o.spanLen ?? 22, grade = o.grade ?? 0.055, minWater = o.minWaterY ?? Math.min(o.deckY, 6.2);
+  const hw = o.deckW / 2, topOff = o.deckH / 2;
+  const abutment = (xEnd: number, curY: number, s: number, gY: number) => {
+    const abLen = 14, xm = xEnd + s * (abLen * 0.48), bot = Math.min(gY - 5, curY - 10, -4), top = curY + topOff;
+    const h = Math.max(2.5, top - bot);
+    const mat = o.stone ? 'rock' : 'concrete';
+    // Khối mố cầu đặc cắm sâu xuống sườn đồi/bờ + hai tường cánh
+    k.box(mat, abLen, h, o.deckW + 1.4, [xm, (top + bot) / 2, 0], o.pierCol);
+    for (const sz of [-1, 1]) {
+      k.box(mat, abLen * 0.72, Math.max(2.2, h * 0.75), 0.7, [xm + s * 2.5, (top + bot) / 2 - 0.3, sz * (hw + 1.05)], o.pierCol, [0, -s * sz * 0.24, 0]);
+      k.box(mat, abLen, 0.85, 0.45, [xm, top + 0.42, sz * (hw - 0.2)], o.railCol);
+    }
+    if (o.lamps) for (const sz of [-1, 1]) bridgeLamp(k, xEnd + s * 1.5, top, sz * (hw - 0.32), 4.2);
+  };
+
+  for (const s of [-1, 1]) {
+    let d = 0, curY = o.deckY;
+    for (let step = 0; step < 24 && d < 480; step++) {
+      const xA = s * (o.halfL + d), xB = s * (o.halfL + d + span);
+      const gA = ctx.yAt(xA, 0), gB = ctx.yAt(xB, 0), gAhead = ctx.yAt(s * (o.halfL + d + span * 2.2), 0);
+      if (gA >= curY - 0.65) { abutment(xA, curY, s, gA); break; }
+
+      const nearLand = gB > -0.6 || gAhead > 0.4;
+      let nextY = curY;
+      if (gB > curY + 0.3) {
+        nextY = curY + Math.min(gB - curY, span * 0.04);
+      } else if (nearLand) {
+        const target = Math.max(gB + 0.25, 0.5);
+        nextY = Math.max(target, curY - span * grade);
+      } else {
+        // Qua mặt nước rộng: hạ dốc thoai thoải nhưng giữ khoảng không cho thuyền chui qua
+        nextY = Math.max(minWater, curY - span * 0.022);
+      }
+
+      const xm = (xA + xB) / 2, ym = (curY + nextY) / 2, dy = nextY - curY;
+      const segL = Math.hypot(span, dy) + 0.35, rz = Math.atan2(s * dy, span);
+      // Mặt cầu dẫn + lớp đường nhựa + lan can hai bên
+      k.box(o.deckMat, segL, o.deckH, o.deckW, [xm, ym, 0], o.deckCol, [0, 0, rz]);
+      if (!o.timber && !o.stone) k.box('plain', segL, 0.14, o.deckW - 1.2, [xm, ym + topOff + 0.05, 0], 0x42464a, [0, 0, rz]);
+      for (const sz of [-1, 1]) {
+        k.box(o.stone ? 'rock' : o.timber ? 'planks' : 'concrete', segL, o.stone ? 1.0 : 0.72, 0.38, [xm, ym + topOff + (o.stone ? 0.48 : 0.36), sz * (hw - 0.2)], o.railCol, [0, 0, rz]);
+      }
+      if (o.lamps && step % 2 === 0) {
+        for (const sz of [-1, 1]) bridgeLamp(k, xm, ym + topOff, sz * (hw - 0.32), 4.4);
+      }
+      // Cầu đá ở bờ/nước: xây khối tường đá đặc hoặc trụ vòm nối tiếp
+      if (o.stone) {
+        const bot = Math.min(gB - 3.5, -8), midH = Math.max(2, ym - topOff - bot);
+        if (gB > -0.2) {
+          k.box('rock', span + 0.4, midH, o.deckW - 0.3, [xm, (ym - topOff + bot) / 2, 0], o.pierCol);
+        } else {
+          bridgePier(k, xB, nextY - topOff, gB, o.deckW, o.pierCol, false);
+        }
+      } else {
+        if (gB < nextY - 0.75) bridgePier(k, xB, nextY - topOff, gB, o.deckW, o.pierCol, !!o.timber);
+      }
+
+      d += span; curY = nextY;
+      if (gB >= curY - 0.7 || (gB > 0.3 && curY <= gB + 1.1)) { abutment(xB, curY, s, gB); break; }
+      if (step === 23) { abutment(xB, curY, s, gB); } // mố neo cuối nếu vươn ra tít biển xa
+    }
+  }
+}
+
+/** Vai đập đất/đá nối hai đầu đập thuỷ điện vào sườn đồi, tránh cảnh tường đập cắt cụt giữa mặt nước. */
+function addDamWings(k: Kit, ctx: LandmarkCtx | undefined, L: number, H: number, zOff = 3) {
+  if (!ctx) return;
+  const step = 20;
+  for (const s of [-1, 1]) {
+    let d = 0, curH = H - 1.2;
+    for (let i = 0; i < 16 && d < 320; i++) {
+      const xA = s * (L / 2 + d), xB = s * (L / 2 + d + step);
+      const gA = ctx.yAt(xA, zOff), gB = ctx.yAt(xB, zOff);
+      if (gA >= curH - 1.2) break;
+      const nextH = gB > curH - 2 ? curH : Math.max(gB + 1.2, curH - step * 0.08);
+      const xm = (xA + xB) / 2, topY = (curH + nextH) / 2, botY = Math.min(gA, gB, -10) - 3;
+      const h = Math.max(2, topY - botY);
+      // Thân vai đập rộng + mái ta-luy đất đá tự nhiên
+      k.box('rock', step + 1.2, h, 14, [xm, (topY + botY) / 2, zOff + 1], 0x8a8272);
+      k.box('rock', step + 1.2, h * 0.72, 10, [xm, botY + h * 0.36, zOff - 5.5], 0x746d5e, [0.35, 0, 0]);
+      k.box('concrete', step + 1, 0.85, 7.6, [xm, topY, zOff], 0xd8d2c4);
+      d += step; curH = nextH;
+      if (gB >= curH - 1.0) break;
+    }
+  }
+}
+
 // ───── Thuỷ điện, cầu ─────
 /** Đập tràn bê tông: trụ pin, cửa van cung, dốc nước, vệt ố, lan can và dãy đèn trên đỉnh. */
-export const damTran = (L: number, H: number, gates = 8): B => k => {
+export const damTran = (L: number, H: number, gates = 8): B => (k, ctx) => {
   const C = 0xe9e2d0, S = 0x8d8573, G = 11, W = gates * G, side = (L - W) / 2, crest = H - 1.2;
   // hai vai đập, mỗi mảng một sắc và có khe co giãn
   for (const s of [-1, 1]) for (let i = 0, n = Math.max(2, Math.round(side / 8)); i < n; i++) {
@@ -38,8 +156,9 @@ export const damTran = (L: number, H: number, gates = 8): B => k => {
   k.box('plain', 9, 1.6, 6.4, [-W * 0.18 + 3, crest + 8.4, 3], 0xe0a830);
   k.box('plain', 15, 9, 9, [W / 2 + side * 0.45, crest + 4.6, 5], 0xece5d4); k.box('plain', 16.4, 0.7, 10.4, [W / 2 + side * 0.45, crest + 9.4, 5], 0x9a5238);
   for (let f = 0; f < 2; f++) for (let c = 0; c < 5; c++) { k.box('plain', 2, 1.9, 0.1, [W / 2 + side * 0.45 - 5.8 + c * 2.9, crest + 2.8 + f * 3.6, 0.46], 0x2c3f4a); if ((c + f) % 2) k.box('glow', 1.7, 1.5, 0.1, [W / 2 + side * 0.45 - 5.8 + c * 2.9, crest + 2.8 + f * 3.6, 0.4], 0x6a5a40); }
+  addDamWings(k, ctx, L, H, 3);
 };
-export const dam = (L: number, H: number, gates = 5, arc = 0): B => k => {
+export const dam = (L: number, H: number, gates = 5, arc = 0): B => (k, ctx) => {
   const n = Math.max(6, Math.round(L / 9)), at = (i: number): [number, number, number] => { const u = (i + 0.5) / n - 0.5; return [u * L, arc * (0.25 - u * u) * 4, -Math.atan(arc * 8 * u / L)]; };
   for (let i = 0; i < n; i++) {
     const [x, z, a] = at(i), w = L / n * 1.06, gate = arc === 0 && Math.abs(i - (n - 1) / 2) < gates / 2;
@@ -50,32 +169,97 @@ export const dam = (L: number, H: number, gates = 5, arc = 0): B => k => {
     });
   }
   for (const s of [-1, 1]) { const [x, z] = at(s < 0 ? 1 : n - 2); k.box('concrete', 4, 8, 4, [x, H + 1.5, z + 4], 0xe4dfd2); k.box('glow', 2.4, 1.2, 0.1, [x, H + 3.4, z + 1.95], 0xffe0a8); }
+  if (arc === 0) addDamWings(k, ctx, L, H, 3.6);
 };
-export const cauDayVang = (L = 170, H = 46, col = 0xe6e8ea): B => k => {
-  k.box('concrete', L, 1.6, 9, [0, 13, 0], 0xc8c8c4);
+export const cauDayVang = (L = 170, H = 46, col = 0xe6e8ea): B => (k, ctx) => {
+  const deckY = 13, deckW = 9.4, deckH = 1.7;
+  // Mặt cầu chính + đường nhựa + lan can + vạch kẻ đường + dãy đèn cầu
+  k.box('concrete', L, deckH, deckW, [0, deckY, 0], 0xc8c8c4);
+  k.box('plain', L, 0.14, deckW - 1.2, [0, deckY + deckH / 2 + 0.05, 0], 0x42464a);
+  for (const sz of [-1, 1]) k.box('concrete', L, 0.78, 0.42, [0, deckY + deckH / 2 + 0.38, sz * (deckW / 2 - 0.2)], 0xdcdad2);
+  for (let x = -L / 2 + 8; x < L / 2 - 6; x += 12) k.box('plain', 5.2, 0.04, 0.18, [x, deckY + deckH / 2 + 0.13, 0], 0xebe6d2);
+  for (let x = -L / 2 + 12; x <= L / 2 - 12; x += 24) for (const sz of [-1, 1]) bridgeLamp(k, x, deckY + deckH / 2, sz * (deckW / 2 - 0.34), 4.6);
+
   for (const s of [-1, 1]) {
-    const x = s * L * 0.22; for (const z of [-4.5, 4.5]) k.bar('concrete', [x, -4, z * 1.5], [x, H, 0], 1.1, col, 8);
-    for (let i = 1; i < 11; i++) for (const q of [-1, 1]) k.bar('metal', [x, H - 1 - i * 1.1, 0], [x + q * i * L * 0.021, 13.6, 0], 0.09, 0xf0d060, 4);
+    const x = s * L * 0.22, gY = ctx?.yAt(x, 0) ?? -12, bot = Math.min(gY - 4, -18);
+    for (const z of [-4.5, 4.5]) k.bar('concrete', [x, bot, z * 1.45], [x, H, 0], 1.15, col, 8);
+    // Dầm ngang tháp cầu + bệ móng tháp + đèn cảnh báo hàng không trên đỉnh
+    k.box('concrete', 3.4, 2.2, 12.6, [x, deckY - 1.2, 0], col);
+    k.box('concrete', 5.2, 3.0, 14.5, [x, 0.2, 0], 0x9c988e);
+    k.box('concrete', 1.8, 1.8, 6.2, [x, H * 0.62, 0], col);
+    k.box('concrete', 1.6, 1.4, 3.2, [x, H * 0.86, 0], col);
+    k.sphere('glow', 0.45, [x, H + 0.7, 0], 0xff3b2c);
+    for (let i = 1; i < 11; i++) for (const q of [-1, 1]) k.bar('metal', [x, H - 1 - i * 1.1, 0], [x + q * i * L * 0.021, deckY + 0.6, 0], 0.095, 0xf0d060, 4);
   }
-  for (let i = -5; i <= 5; i++) if (Math.abs(i) !== 2) k.box('concrete', 2, 17, 6, [i * L / 10.5, 5, 0], 0xbab6ac);
+  for (let i = -5; i <= 5; i++) if (Math.abs(i) !== 2) {
+    const px = i * L / 10.5;
+    bridgePier(k, px, deckY - deckH / 2, ctx?.yAt(px, 0) ?? -12, deckW, 0xbab6ac);
+  }
+  addBridgeApproaches(k, ctx, { halfL: L / 2, deckY, deckW, deckH, deckMat: 'concrete', deckCol: 0xc8c8c4, pierCol: 0xbab6ac, railCol: 0xdcdad2, spanLen: 22, grade: 0.055, minWaterY: 8.5, lamps: true });
 };
-export const cauTreo = (L = 190, H = 48, col = 0xc8503a): B => k => {
-  const y = 15, X = L * 0.27; k.box('plain', L, 1.8, 7, [0, y, 0], col);
+export const cauTreo = (L = 190, H = 48, col = 0xc8503a): B => (k, ctx) => {
+  const y = 15, X = L * 0.27, deckW = 7.4, deckH = 1.8;
+  k.box('plain', L, deckH, deckW, [0, y, 0], col);
+  k.box('plain', L, 0.14, deckW - 1.0, [0, y + deckH / 2 + 0.05, 0], 0x42464a);
+  for (const sz of [-1, 1]) k.box('plain', L, 0.75, 0.35, [0, y + deckH / 2 + 0.36, sz * (deckW / 2 - 0.18)], col);
+  for (let x = -L / 2 + 12; x <= L / 2 - 12; x += 24) for (const sz of [-1, 1]) bridgeLamp(k, x, y + deckH / 2, sz * (deckW / 2 - 0.3), 4.4);
   for (const s of [-1, 1]) {
-    for (const z of [-3.6, 3.6]) k.box('plain', 2.2, H + 6, 1.8, [s * X, H / 2 - 3, z], col); for (const h of [0.45, 0.72, 0.98]) k.box('plain', 1.8, 1.8, 8, [s * X, H * h, 0], col);
-    for (const z of [-3.6, 3.6]) k.bar('plain', [s * X, H, z], [s * L / 2, y, z], 0.28, col, 5);
+    const gT = ctx?.yAt(s * X, 0) ?? -12, botT = Math.min(gT - 4, -18), hT = H - botT;
+    for (const z of [-3.6, 3.6]) k.box('plain', 2.2, hT, 1.8, [s * X, (H + botT) / 2, z], col);
+    k.box('concrete', 4.6, 3.2, 11.2, [s * X, 0.3, 0], 0x9c988e); // bệ tháp
+    for (const h of [0.45, 0.72, 0.98]) k.box('plain', 1.8, 1.8, 8, [s * X, H * h, 0], col);
+    for (const z of [-3.6, 3.6]) {
+      k.bar('plain', [s * X, H, z], [s * L / 2, y, z], 0.28, col, 5);
+      k.sphere('glow', 0.42, [s * X, H + 0.65, z], 0xff3b2c);
+    }
+    // Khối mố neo cáp chính ở hai đầu nhịp treo
+    const gE = ctx?.yAt(s * L / 2, 0) ?? -12, botE = Math.min(gE - 4, -18);
+    k.box('concrete', 6.5, (y + 1.2) - botE, deckW + 2.2, [s * L / 2, (y + 1.2 + botE) / 2, 0], 0xb8b4aa);
   }
   for (const z of [-3.6, 3.6]) for (let i = 0; i < 24; i++) { const f = (u: number): V3 => [u * X, y + 2 + (H - y - 2) * u * u, z], a = f(-1 + i / 12), b = f(-1 + (i + 1) / 12); k.bar('plain', a, b, 0.28, col, 5); k.bar('plain', [b[0], y, z], b, 0.08, col, 4); }
+  addBridgeApproaches(k, ctx, { halfL: L / 2, deckY: y, deckW, deckH, deckMat: 'concrete', deckCol: 0xc8c8c4, pierCol: 0xb4b0a6, railCol: col, spanLen: 22, grade: 0.055, minWaterY: 8.5, lamps: true });
 };
-export const cauGian = (L = 120, col = 0x6a4a3c, y = 9): B => k => {
-  const n = Math.round(L / 8), h = 8; k.box('planks', L, 0.6, 5, [0, y, 0], 0x8a8074);
-  for (const z of [-2.6, 2.6]) for (let i = 0; i < n; i++) { const x = -L / 2 + i * 8; k.bar('plain', [x, y, z], [x + 4, y + h, z], 0.2, col); k.bar('plain', [x + 4, y + h, z], [x + 8, y, z], 0.2, col); if (i < n - 1) k.bar('plain', [x + 4, y + h, z], [x + 12, y + h, z], 0.22, col); }
-  for (let i = 0; i <= n; i += 4) k.box('concrete', 2, y + 6, 5, [-L / 2 + i * 8, y / 2 - 3, 0], 0xb0a898);
+export const cauGian = (L = 120, col = 0x6a4a3c, y = 9): B => (k, ctx) => {
+  const n = Math.round(L / 8), h = 8, deckW = 5.4, deckH = 0.7;
+  const timber = col === 0x7a5a3c;
+  k.box('planks', L, deckH, deckW, [0, y, 0], 0x8a8074);
+  for (const z of [-2.6, 2.6]) for (let i = 0; i < n; i++) {
+    const x = -L / 2 + i * 8;
+    k.bar('plain', [x, y, z], [x + 4, y + h, z], 0.2, col);
+    k.bar('plain', [x + 4, y + h, z], [x + 8, y, z], 0.2, col);
+    if (i < n - 1) k.bar('plain', [x + 4, y + h, z], [x + 12, y + h, z], 0.22, col);
+  }
+  for (let i = 0; i < n; i += 2) k.bar('plain', [-L / 2 + i * 8 + 4, y + h, -2.6], [-L / 2 + i * 8 + 4, y + h, 2.6], 0.14, col);
+  for (let x = -L / 2 + 12; x <= L / 2 - 12; x += 24) bridgeLamp(k, x, y + deckH / 2, -deckW / 2 + 0.25, 4.0);
+  for (let i = 0; i <= n; i += 4) {
+    const px = -L / 2 + i * 8;
+    bridgePier(k, px, y - deckH / 2, ctx?.yAt(px, 0) ?? -12, deckW, timber ? 0x7a5a3c : 0xb0a898, timber);
+  }
+  addBridgeApproaches(k, ctx, { halfL: L / 2, deckY: y, deckW, deckH, deckMat: timber ? 'planks' : 'concrete', deckCol: timber ? 0x8a7458 : 0x9c9890, pierCol: timber ? 0x7a5a3c : 0xb0a898, railCol: col, spanLen: 18, grade: 0.06, minWaterY: Math.min(y, 5.2), lamps: !timber, timber });
 };
-export const cauDa = (L = 60, spans = 3, col = 0xc8bca4, y = 7): B => k => {
-  const w = L / spans, sh = new THREE.Shape(); sh.moveTo(-L / 2, 0); sh.lineTo(-L / 2, y + 1); sh.quadraticCurveTo(0, y + 2.6, L / 2, y + 1); sh.lineTo(L / 2, 0);
-  for (let i = spans - 1; i >= 0; i--) { const c = -L / 2 + (i + 0.5) * w; sh.lineTo(c + w * 0.4, 0); sh.absellipse(c, 0, w * 0.4, y * 0.86, 0, Math.PI, false, 0); sh.lineTo(c - w * 0.4, 0); }
-  const g = new THREE.ExtrudeGeometry(sh, { depth: 5, bevelEnabled: false, curveSegments: 14 }).translate(0, -0.5, -2.5); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.14, uv.getY(i) * 0.14); k.add(g, 'rock', col);
+export const cauDa = (L = 60, spans = 3, col = 0xc8bca4, y = 7): B => (k, ctx) => {
+  const w = L / spans, foot = -12, sh = new THREE.Shape();
+  sh.moveTo(-L / 2, foot); sh.lineTo(-L / 2, y + 1); sh.quadraticCurveTo(0, y + 2.6, L / 2, y + 1); sh.lineTo(L / 2, foot);
+  for (let i = spans - 1; i >= 0; i--) {
+    const c = -L / 2 + (i + 0.5) * w, rx = w * 0.4, ry = y * 0.86;
+    sh.lineTo(c + rx, foot); sh.lineTo(c + rx, 0);
+    sh.absellipse(c, 0, rx, ry, 0, Math.PI, false, 0);
+    sh.lineTo(c - rx, foot);
+  }
+  const g = new THREE.ExtrudeGeometry(sh, { depth: 5.2, bevelEnabled: false, curveSegments: 14 }).translate(0, 0, -2.6);
+  const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.14, uv.getY(i) * 0.14);
+  k.add(g, 'rock', col);
+  // Thành lan can đá + đèn cổ dọc vòm cầu
+  for (let i = 0; i < Math.max(4, spans * 2); i++) {
+    const u0 = i / Math.max(4, spans * 2), u1 = (i + 1) / Math.max(4, spans * 2);
+    const x0 = -L / 2 + u0 * L, x1 = -L / 2 + u1 * L;
+    const archY = (u: number) => (1 - u) * (1 - u) * (y + 1) + 2 * (1 - u) * u * (y + 2.6) + u * u * (y + 1);
+    const y0 = archY(u0), y1 = archY(u1), rz = Math.atan2(y1 - y0, x1 - x0), segL = Math.hypot(x1 - x0, y1 - y0) + 0.1;
+    for (const sz of [-1, 1]) k.box('rock', segL, 0.95, 0.42, [(x0 + x1) / 2, (y0 + y1) / 2 + 0.42, sz * 2.38], col, [0, 0, rz]);
+    if (i > 0 && i % 2 === 0) bridgeLamp(k, x0, y0 + 0.85, -2.35, 3.0);
+  }
+  const compact = L <= 45;
+  addBridgeApproaches(k, ctx, { halfL: L / 2, deckY: y + 0.65, deckW: 5.2, deckH: 0.7, deckMat: 'rock', deckCol: col, pierCol: col, railCol: col, spanLen: compact ? 6 : 16, grade: compact ? 0.32 : 0.08, minWaterY: Math.min(y, 4.5), lamps: L >= 90, stone: true });
 };
 
 // ───── Tín ngưỡng, thành quách ─────

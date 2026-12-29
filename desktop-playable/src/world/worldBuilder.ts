@@ -113,7 +113,9 @@ export class WorldSceneBuilder {
   private drops!: THREE.Points;
   private dropVel: THREE.Vector3[] = [];
   private dropNext = 0;
-  private ringGeo = new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2);
+  private ringGeo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+  private ringTex: THREE.CanvasTexture;
+  private dropTex: THREE.CanvasTexture;
   private mats: MatSet;
   private glow: THREE.MeshStandardMaterial;
   private lamps: THREE.PointLight[] = [];
@@ -136,18 +138,41 @@ export class WorldSceneBuilder {
       for (const f of this.floats) f.o.updateMatrixWorld(); this.beam?.updateMatrixWorld();
       for (let i = this.stillCount; i < G.children.length; i++) G.children[i].updateMatrixWorld();
     };
-    const T = (n: string, o: THREE.MeshStandardMaterialParameters = {}) => { const t = assets.groundTexture(n); return new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, roughnessMap: t.arm, normalScale: new THREE.Vector2(1.25, 1.25), vertexColors: true, roughness: 0.95, ...o }); };
+    const T = (n: string, o: THREE.MeshStandardMaterialParameters = {}) => { const t = assets.groundTexture(n); return new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, roughnessMap: t.arm, normalScale: new THREE.Vector2(0.82, 0.82), vertexColors: true, roughness: 0.94, ...o }); };
     const V = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ vertexColors: true, ...o });
     this.glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: 0xffc070, emissiveIntensity: 0 });
-    this.barkMat = T('bark_brown_02', { roughness: 1.0, normalScale: new THREE.Vector2(1.4, 1.4) });
+    this.barkMat = T('bark_brown_02', { roughness: 1.0, normalScale: new THREE.Vector2(1.1, 1.1) });
     this.mats = {
       planks: T('weathered_brown_planks', { side: THREE.DoubleSide }), bark: this.barkMat, thatch: T('thatch_roof_angled', { roughness: 1 }), iron: T('corrugated_iron_02', { roughness: 0.82, metalness: 0.25 }),
       concrete: T('concrete_floor_worn_001'), rock: T('cliff_side'), karst: T('marble_cliff_01', { roughness: 0.98 }), plain: V({ roughness: 0.56, side: THREE.DoubleSide }), metal: V({ roughness: 0.34, metalness: 0.82, envMapIntensity: 1.35 }),
       glass: V({ roughness: 0.06, metalness: 0.25, envMapIntensity: 1.9 }), glow: this.glow, net: V({ roughness: 1, side: THREE.DoubleSide })
     };
-    for (let i = 0; i < LAMPS; i++) { const l = new THREE.PointLight(0xffb868, 0, 24, 1.7); this.lamps.push(l); scene.add(l); }
+    for (let i = 0; i < LAMPS; i++) { const l = new THREE.PointLight(0xffa954, 0, 30, 1.45); this.lamps.push(l); scene.add(l); }
+    // Kết cấu gợn sóng tròn mềm và giọt nước tròn mịn (hết bị hình vuông trắng và vòng tròn cứng)
+    const mkCircle = (ring: boolean) => {
+      const c = document.createElement('canvas'); c.width = c.height = 128;
+      const g = c.getContext('2d')!;
+      if (ring) {
+        const gr = g.createRadialGradient(64, 64, 34, 64, 64, 62);
+        gr.addColorStop(0, 'rgba(215,232,240,0)');
+        gr.addColorStop(0.58, 'rgba(215,232,240,0.32)');
+        gr.addColorStop(0.76, 'rgba(235,245,250,0.52)');
+        gr.addColorStop(0.9, 'rgba(215,232,240,0.16)');
+        gr.addColorStop(1, 'rgba(215,232,240,0)');
+        g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+      } else {
+        const gr = g.createRadialGradient(64, 64, 4, 64, 64, 60);
+        gr.addColorStop(0, 'rgba(245,252,255,0.95)');
+        gr.addColorStop(0.45, 'rgba(220,238,248,0.55)');
+        gr.addColorStop(1, 'rgba(220,238,248,0)');
+        g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+      }
+      return new THREE.CanvasTexture(c);
+    };
+    this.ringTex = mkCircle(true);
+    this.dropTex = mkCircle(false);
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(260 * 3).fill(-50), 3));
-    this.drops = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe8f4f8, size: 0.055, transparent: true, opacity: 0.85, depthWrite: false }));
+    this.drops = new THREE.Points(g, new THREE.PointsMaterial({ map: this.dropTex, color: 0xe8f4f8, size: 0.16, transparent: true, opacity: 0.72, depthWrite: false }));
     this.drops.frustumCulled = false;
     this.drops.layers.set(NO_REFLECT_LAYER);
     this.dropVel = Array.from({ length: 260 }, () => new THREE.Vector3());
@@ -257,7 +282,7 @@ export class WorldSceneBuilder {
   // ───── Hiệu ứng mặt nước ─────
   private ring(x: number, z: number, r0: number, life: number, grow: number, op: number) {
     if (this.rings.length > 40) return;
-    const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ color: 0xe6f2f4, transparent: true, opacity: op, depthWrite: false }));
+    const m = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ map: this.ringTex, color: 0xdcecf2, transparent: true, opacity: op * 0.78, depthWrite: false }));
     m.position.set(x, 0.035, z);
     m.scale.setScalar(r0);
     m.renderOrder = 11;
@@ -286,7 +311,7 @@ export class WorldSceneBuilder {
     this.atmosphere.update(elapsed, env.timeOfDay, env.sunElevationDeg, env.cloudCover01, focus, env.wx);
     windUniform.value.set(elapsed, 0.35 + wind * 0.13);
     const n = this.atmosphere.night01;
-    this.glow.emissiveIntensity = n * 2.6;
+    this.glow.emissiveIntensity = n * 1.85;
     this.lamps.forEach((l, i) => (l.intensity = (this.lampPower[i] ?? 0) * n));
     if (this.aurora) { this.aurora.uniforms.uT.value = elapsed; this.aurora.uniforms.uK.value = n * (1 - env.cloudCover01 * 0.8); }
     if (this.beam) { this.beam.rotation.y = elapsed * 0.7; (this.beam.material as THREE.MeshBasicMaterial).opacity = 0.1 * n; this.beam.visible = n > 0.02; }
@@ -824,10 +849,12 @@ export class WorldSceneBuilder {
   private stage(rng: Rng): Stage {
     const S = this.side, ground = (x: number, z: number) => Math.max(0, this.y(x, z));
     const put: Stage['put'] = (fn, x, z, ry = 0, o = {}) => {
-      const k = new Kit(), far = Math.hypot(x, z) > 90, y = o.y ?? ground(x * S, z) - 0.05; fn(k);
-      const g = this.finish(k, x * S, y, z, ry * S, o.float ?? 0, !far); g.scale.setScalar(o.s ?? 1);
-      if (o.r) this.solid(x * S, z, o.r * (o.s ?? 1), y - 1, y + 14);
-      if (o.clear) this.clears.push([x * S, z, o.clear * (o.s ?? 1)]);
+      const k = new Kit(), far = Math.hypot(x, z) > 90, px = x * S, y = o.y ?? ground(px, z) - 0.05, ang = ry * S, sc = o.s ?? 1;
+      const cA = Math.cos(ang), sA = Math.sin(ang);
+      fn(k, { x: px, y, z, ry: ang, scale: sc, yAt: (lx: number, lz = 0) => this.y(px + (lx * cA + lz * sA) * sc, z + (-lx * sA + lz * cA) * sc) - y });
+      const g = this.finish(k, px, y, z, ang, o.float ?? 0, !far); g.scale.setScalar(sc);
+      if (o.r) this.solid(px, z, o.r * sc, y - 1, y + 14);
+      if (o.clear) this.clears.push([px, z, o.clear * sc]);
     };
     const model = (key: string, h: number, x: number, y: number, z: number, ry: number) => this.prop(key, h, x * S, y, z, ry * S);
     return {

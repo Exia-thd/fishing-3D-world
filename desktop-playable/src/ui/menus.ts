@@ -11,7 +11,7 @@ import { LEGEND } from './paperMap';
 
 export type Tab = 'none' | 'pause' | 'maps' | 'shop' | 'people' | 'skills' | 'log' | 'settings' | 'controls';
 const TABS: [Tab, string, string][] = [['pause', 'Tạm dừng', 'Esc'], ['maps', 'Bản đồ', 'M'], ['shop', 'Cửa hàng', 'B'], ['people', 'Nhân vật', 'P'], ['skills', 'Nâng cấp', 'N'], ['log', 'Sổ cá', 'F'], ['settings', 'Cài đặt', 'O']];
-const TITLE_TABS: [Tab, string, string][] = [['settings', 'Cài đặt', 'O'], ['controls', 'Điều khiển', 'H'], ['people', 'Nhân vật', 'P']];
+const TITLE_TABS: [Tab, string, string][] = [['maps', 'Bản đồ', 'M'], ['people', 'Nhân vật', 'P'], ['settings', 'Cài đặt', 'O'], ['controls', 'Điều khiển', 'H']];
 
 const MOVE_CONTROLS: [string, string][] = [
   ['W A S D', 'Đi lại'],
@@ -37,9 +37,10 @@ const FISH_CONTROLS: [string, string][] = [
 const CONTROLS: [string, string][] = [...MOVE_CONTROLS, ...FISH_CONTROLS];
 
 const QUALITY_INFO: Record<SaveData['settings']['quality'], string> = {
-  medium: 'Nhẹ máy nhất: tắt SSAO & tia nắng, giữ AgX chỉnh màu, phù hợp card tích hợp muốn FPS cao.',
-  high: 'Cân bằng (GTA V): bật SSAO + Contact Shadows, Bloom, tia nắng God Rays, bóng 2048px, phản chiếu nét.',
-  ultra: 'Chất lượng tối đa: bóng 3072px, SSAO/phản chiếu độ phân giải cao, tia nắng và chi tiết sắc nhất.'
+  very_low: 'Cho máy không có card rời: tắt hậu kỳ, tắt phản chiếu nước, giảm bóng đổ và hạt mưa để đạt FPS cao nhất.',
+  medium: 'Nhẹ máy: khử răng cưa 2x MSAA, chỉnh màu AgX và phản chiếu nước cơ bản.',
+  high: 'Cân bằng: khử răng cưa 4x MSAA sắc nét, Bloom HDR, bóng 2048px và phản chiếu mượt.',
+  ultra: 'Chất lượng tối đa: 4x MSAA + siêu nét, bóng 3072px và phản chiếu độ phân giải cao.'
 };
 
 export interface MenuHost {
@@ -47,8 +48,9 @@ export interface MenuHost {
   currentMap: () => MapManifestRecord; info: () => string;
   travel: (m: MapManifestRecord) => void; resume: () => void; rest: (hour: number) => void;
   chart: (c: HTMLCanvasElement) => void; locked: () => string;
-  loadoutChanged: () => void; perksChanged: () => void; difficultyChanged: () => void; settingsChanged: () => void; setCharacter: (id: string) => Promise<void>; coin: () => void;
+  loadoutChanged: () => void; perksChanged: () => void; difficultyChanged: () => void; settingsChanged: () => void; graphicsChanged?: () => Promise<void>; setCharacter: (id: string) => Promise<void>; coin: () => void;
   isFullscreen?: () => boolean; setFullscreen?: (on: boolean) => void; backToTitle?: () => void; quitApp?: () => void;
+  selectedMap?: () => MapManifestRecord; pickTitleMap?: (m: MapManifestRecord) => void;
 }
 
 export class Menus {
@@ -85,7 +87,7 @@ export class Menus {
     const tabs = this.titleMode ? TITLE_TABS : TABS;
     const closeLabel = this.titleMode ? 'Quay lại' : 'Câu tiếp';
     this.root.innerHTML = `<div class="menu ${this.titleMode ? 'title-overlay' : ''}"><nav>${tabs.map(([t, l, k]) => `<button data-a="tab" data-v="${t}" class="${t === this.tab ? 'act' : ''}">${l}<kbd>${k}</kbd></button>`).join('')}<span class="grow"></span><b class="cash">${formatVnd(this.h.prog.state.cashVnd)}</b><button data-a="resume" class="primary">${closeLabel}</button></nav><div class="scroll">${body}</div></div>`;
-    const c = this.root.querySelector('canvas.chart') as HTMLCanvasElement | null; if (c) this.h.chart(c);
+    const c = this.root.querySelector('canvas.chart') as HTMLCanvasElement | null; if (c && !this.titleMode) this.h.chart(c);
     if (same) this.root.querySelector('.scroll')!.scrollTop = old;
   }
 
@@ -111,13 +113,17 @@ export class Menus {
   }
 
   private maps() {
-    const { maps, prog } = this.h, cur = this.h.currentMap().mapId, list = this.biome === 'ALL' ? [...maps].sort((a, b) => +OPEN_MAPS.includes(b.mapId) - +OPEN_MAPS.includes(a.mapId)) : maps.filter(m => m.biomeId === this.biome);
-    const lk = this.h.locked();
-    return `<canvas class="chart"></canvas><div class="legend">${LEGEND}</div>${lk ? `<p class="note">${esc(lk)}</p>` : ''}<div class="chips"><button data-a="biome" data-v="ALL" class="${this.biome === 'ALL' ? 'act' : ''}">Tất cả ${maps.length}</button>${Object.values(BIOME_PROFILES).map(b => `<button data-a="biome" data-v="${b.biomeId}" class="${this.biome === b.biomeId ? 'act' : ''}">${esc(b.nameVI)}</button>`).join('')}</div>
+    const { maps, prog } = this.h, cur = (this.titleMode ? this.h.selectedMap?.() ?? this.h.currentMap() : this.h.currentMap()).mapId;
+    const list = this.biome === 'ALL' ? [...maps].sort((a, b) => +OPEN_MAPS.includes(b.mapId) - +OPEN_MAPS.includes(a.mapId)) : maps.filter(m => m.biomeId === this.biome);
+    const lk = this.titleMode ? '' : this.h.locked();
+    const header = this.titleMode
+      ? `<h3>Chọn hồ câu (${maps.length} địa điểm)</h3><p class="note">Chọn điểm đến rồi bấm <b>Lên xe đi câu</b> để chạy xe máy tới bờ hồ.</p>`
+      : `<canvas class="chart"></canvas><div class="legend">${LEGEND}</div>${lk ? `<p class="note">${esc(lk)}</p>` : ''}`;
+    return `${header}<div class="chips"><button data-a="biome" data-v="ALL" class="${this.biome === 'ALL' ? 'act' : ''}">Tất cả ${maps.length}</button>${Object.values(BIOME_PROFILES).map(b => `<button data-a="biome" data-v="${b.biomeId}" class="${this.biome === b.biomeId ? 'act' : ''}">${esc(b.nameVI)}</button>`).join('')}</div>
       <label class="check"><input type="checkbox" data-set="freeRoam" ${prog.state.settings.freeRoam ? 'checked' : ''}> Đi tự do, bỏ qua yêu cầu cấp</label>
       <div class="grid">${list.map(m => {
         const ok = prog.canVisit(m, maps), here = m.mapId === cur, seen = prog.state.visitedMaps.includes(m.mapId);
-        return `<button class="mapcard ${here ? 'here' : ''}" data-a="go" data-v="${m.mapId}" ${ok && !here && !lk ? '' : 'disabled'} style="--tint:${/^#[0-9a-f]{6}$/i.test(m.waterTintHex) ? m.waterTintHex : '#456'}"><b>${esc(m.displayNameVI)}</b><small>${esc(m.country)} · ${m.baseWaterTempC.toFixed(0)}°C · ${m.salinityPPT > 15 ? 'nước mặn' : m.salinityPPT > 2 ? 'nước lợ' : 'nước ngọt'}</small><i>${esc(TRAITS[m.mapId]?.note ?? '')}</i><em>${prog.heatOf(m.mapId) ? `Nóng ${prog.heatOf(m.mapId)}/3 · ` : ''}${here ? 'Đang ở đây' : !ok ? `Cần cấp ${requiredLevel(m, maps)}` : seen ? 'Đã đến' : 'Mở'}</em></button>`;
+        return `<button class="mapcard ${here ? 'here' : ''}" data-a="go" data-v="${m.mapId}" ${ok && (!here || this.titleMode) && !lk ? '' : 'disabled'} style="--tint:${/^#[0-9a-f]{6}$/i.test(m.waterTintHex) ? m.waterTintHex : '#456'}"><b>${esc(m.displayNameVI)}</b><small>${esc(m.country)} · ${m.baseWaterTempC.toFixed(0)}°C · ${m.salinityPPT > 15 ? 'nước mặn' : m.salinityPPT > 2 ? 'nước lợ' : 'nước ngọt'}</small><i>${esc(TRAITS[m.mapId]?.note ?? '')}</i><em>${prog.heatOf(m.mapId) ? `Nóng ${prog.heatOf(m.mapId)}/3 · ` : ''}${here ? (this.titleMode ? 'Đang chọn' : 'Đang ở đây') : !ok ? `Cần cấp ${requiredLevel(m, maps)}` : seen ? 'Đã đến' : 'Mở'}</em></button>`;
       }).join('')}</div>`;
   }
 
@@ -167,7 +173,7 @@ export class Menus {
           <button data-a="fs" data-v="1" class="${fs ? 'act' : ''}">Toàn màn hình <kbd>F11</kbd></button>
         </div>
         <h3>Chất lượng đồ hoạ</h3>
-        <div class="chips">${([['medium', 'Vừa'], ['high', 'Cao (GTA V)'], ['ultra', 'Siêu thực']] as const).map(([v, l]) => `<button data-a="qual" data-v="${v}" class="${s.quality === v ? 'act' : ''}">${l}</button>`).join('')}</div>
+        <div class="chips">${([['very_low', 'Rất thấp'], ['medium', 'Vừa'], ['high', 'Cao'], ['ultra', 'Siêu thực']] as const).map(([v, l]) => `<button data-a="qual" data-v="${v}" class="${s.quality === v ? 'act' : ''}">${l}</button>`).join('')}</div>
         <p class="note">${QUALITY_INFO[s.quality]}</p>
         <label class="range">Góc nhìn (FOV) <output>${s.fov}°</output><input type="range" min="50" max="95" value="${s.fov}" data-set="fov"></label>
         ${chk('reflections', 'Mặt nước phản chiếu cảnh vật (tắt đi nếu máy yếu)')}
@@ -208,7 +214,8 @@ export class Menus {
     else if (k === 'mouseSens') { s.mouseSens = Number(t.value) / 100; t.parentElement!.querySelector('output')!.textContent = `${t.value}%`; }
     else if (k === 'reflections' || k === 'autoRes' || k === 'holdToReel' || k === 'cameraOnlyLockOn' || k === 'freeRoam' || k === 'relaxed' || k === 'hintsAlways' || k === 'quickKeys' || k === 'juice' || k === 'invertY') s[k] = t.checked;
     this.h.prog.saveSettings();
-    this.h.settingsChanged();
+    if (k === 'reflections' && this.h.graphicsChanged) void this.h.graphicsChanged().then(() => this.render());
+    else this.h.settingsChanged();
     if (k === 'freeRoam' && this.tab === 'maps') this.render();
   }
 
@@ -221,7 +228,15 @@ export class Menus {
       case 'rest': if (!this.h.locked()) this.h.rest(Number(v)); return;
       case 'biome': this.biome = v; break;
       case 'logf': this.logFilter = v as 'all'; break;
-      case 'go': { if (this.h.locked()) return; const m = this.h.maps.find(q => q.mapId === v); if (m && p.canVisit(m, this.h.maps)) this.h.travel(m); return; }
+      case 'go': {
+        if (!this.titleMode && this.h.locked()) return;
+        const m = this.h.maps.find(q => q.mapId === v);
+        if (m && p.canVisit(m, this.h.maps)) {
+          if (this.titleMode && this.h.pickTitleMap) this.h.pickTitleMap(m);
+          else this.h.travel(m);
+        }
+        return;
+      }
       case 'slot': this.slot = Number(v); if (this.h.physics.phase === 'Idle') this.h.physics.equipSlot(this.slot); break;
       case 'debt': if (p.payDebt() > 0) { this.h.coin(); this.h.loadoutChanged(); } break;
       case 'up': if (p.buyUpgrade(this.slot, v as UpgradeKind)) { this.h.coin(); this.h.loadoutChanged(); } break;
@@ -233,12 +248,14 @@ export class Menus {
       case 'buychar': if (p.buyCharacter(v)) { this.h.coin(); void this.h.setCharacter(v).then(() => this.render()); } return;
       case 'char': if (!p.owns(v) || (!this.titleMode && this.h.locked())) return; void this.h.setCharacter(v).then(() => this.render()); return;
       case 'qual':
-        if (v === 'medium' || v === 'high' || v === 'ultra') {
+        if ((v === 'very_low' || v === 'medium' || v === 'high' || v === 'ultra') && p.state.settings.quality !== v) {
           p.state.settings.quality = v;
           p.saveSettings();
-          this.h.settingsChanged();
+          this.render();
+          if (this.h.graphicsChanged) void this.h.graphicsChanged().then(() => this.render());
+          else this.h.settingsChanged();
         }
-        break;
+        return;
       case 'fs':
         this.h.setFullscreen?.(v === '1');
         break;
@@ -250,10 +267,13 @@ export class Menus {
       case 'resetset': {
         const def = freshSave().settings;
         const keepChar = p.state.settings.character, keepDiff = p.state.settings.difficulty;
+        const needGfx = p.state.settings.quality !== def.quality || p.state.settings.reflections !== def.reflections;
         Object.assign(p.state.settings, def, { character: keepChar, difficulty: keepDiff });
         p.saveSettings();
-        this.h.settingsChanged();
-        break;
+        this.render();
+        if (needGfx && this.h.graphicsChanged) void this.h.graphicsChanged().then(() => this.render());
+        else this.h.settingsChanged();
+        return;
       }
       case 'title':
         if (!this.h.locked()) this.h.backToTitle?.();

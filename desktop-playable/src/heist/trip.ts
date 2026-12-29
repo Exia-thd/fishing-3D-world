@@ -75,7 +75,13 @@ export class Trip {
     this.clearSack(); for (const r of this.rocks) this.h.scene.remove(r.m); this.rocks = [];
     this.h.angler.coldWater = W.biomeId === 'ArcticIceTundra' || W.biomeId === 'NordicFjord';
     if (freshMap) { for (const s of this.skiffs) this.discard(s.obj); this.skiffs = []; }
-    if (!this.skiffs.length) this.skiffs = W.layout.boats.map((b, i) => { const obj = W.buildProp(k => xuongBaLa(k, [0x6a5238, 0x4f6a72, 0x7a4a36][i % 3]), true); this.group.add(obj); return { obj, x: b.x, z: b.z, ry: b.ry, v: 0 }; });
+    if (!this.skiffs.length) this.skiffs = W.layout.boats.map((b, i) => {
+      const obj = W.buildProp(k => xuongBaLa(k, [0x6a5238, 0x4f6a72, 0x7a4a36][i % 3], false), true);
+      const restOar = W.buildProp(k => { k.bar('planks', [0.28, 0.27, -1.3], [0.42, 0.36, 1.0], 0.02, 0xb89a70); k.box('planks', 0.15, 0.02, 0.5, [0.25, 0.26, -1.5], 0xb89a70, [0.04, 0.05, 0]); }, false);
+      restOar.name = 'restOar'; obj.add(restOar);
+      this.group.add(obj);
+      return { obj, x: b.x, z: b.z, ry: b.ry, v: 0 };
+    });
     else this.skiffs.forEach((s, i) => { const b = W.layout.boats[i]; if (b) Object.assign(s, { x: b.x, z: b.z, ry: b.ry, v: 0 }); });
     W.movers = this.skiffs;
     for (const t of this.trash) this.discard(t.m); this.trash = []; this.trashTotal = 0; this.heist = null;

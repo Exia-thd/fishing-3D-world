@@ -121,11 +121,14 @@ export class Water {
               refl = texture2D(uRefl, clamp(uv, 0.001, 0.999)).rgb * 0.4
                 + texture2D(uRefl, clamp(uv + vec2(N.z * 0.03, st), 0.001, 0.999)).rgb * 0.3
                 + texture2D(uRefl, clamp(uv - vec2(N.x * 0.03, st), 0.001, 0.999)).rgb * 0.3;
+              refl = min(refl, vec3(mix(6.0, 1.35, NIGHT)));
             }
-            vec3 L = NIGHT > 0.6 ? MOON_DIR : SUN_DIR; vec3 LC = NIGHT > 0.6 ? vec3(0.42, 0.50, 0.66) : SUN_COL * (1.0 - CLOUDS * 0.68);
+            vec3 L = NIGHT > 0.6 ? MOON_DIR : SUN_DIR; vec3 LC = NIGHT > 0.6 ? vec3(0.28, 0.36, 0.50) : SUN_COL * (1.0 - CLOUDS * 0.68);
             float nh = max(dot(N, normalize(L + V)), 0.0);
-            // Lấp lánh HDR 2 tầng kích hoạt Bloom dịu trên mặt sóng
-            float spec = (pow(nh, 1500.0) * 24.0 + pow(nh, 180.0) * 0.72) * mix(1.0, 0.3, uPolar);
+            // Lấp lánh HDR 2 tầng ban ngày; ban đêm ánh trăng dịu không cháy trắng mặt nước
+            float daySpec = (pow(nh, 1400.0) * 18.0 + pow(nh, 180.0) * 0.65);
+            float nightSpec = (pow(nh, 320.0) * 1.4 + pow(nh, 70.0) * 0.22);
+            float spec = mix(daySpec, nightSpec, NIGHT) * mix(1.0, 0.3, uPolar);
             // Tán xạ ánh sáng xuyên đỉnh sóng màu ngọc bích khi nhìn ngược nắng
             float sssWave = pow(clamp(dot(-V, L), 0.0, 1.0), 4.0) * smoothstep(-0.15, 0.95, vH) * (1.0 - F) * DAY * (1.0 - CLOUDS * 0.5);
             vec3 waveGlow = W_SCATTER * vec3(0.72, 1.45, 1.18) * (0.45 + 0.85 * SUN_COL) * sssWave * 0.85;
@@ -187,8 +190,8 @@ export class Water {
     u.uPolar.value += ((polar ? 1 : 0) - u.uPolar.value) * Math.min(1, dt * 4);
   }
 
-  public setQuality(level: 'medium' | 'high' | 'ultra') {
-    this.reflScale = level === 'ultra' ? 0.72 : level === 'high' ? 0.56 : 0.42;
+  public setQuality(level: 'very_low' | 'medium' | 'high' | 'ultra') {
+    this.reflScale = level === 'ultra' ? 0.72 : level === 'high' ? 0.56 : level === 'medium' ? 0.42 : 0.25;
     this.resize(this.lastW, this.lastH);
   }
   public resize(w: number, h: number) {

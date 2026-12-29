@@ -23,14 +23,16 @@ function serveDist(request) {
 let mainWin = null;
 function createWindow() {
   Menu.setApplicationMenu(null);
+  const offscreen = process.argv.includes('--game-offscreen');
   const win = (mainWin = new BrowserWindow({
     width: 1480, height: 900, minWidth: 1024, minHeight: 680, show: false,
+    fullscreen: !offscreen,
     title: 'Câu Trộm Cá 3D — Abyssal Horizon',
     backgroundColor: '#07131e',
     webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, preload: path.join(__dirname, 'preload.cjs') }
   }));
   // Kiểm thử tự động: mở ngoài vùng màn hình, không giành chuột và bàn phím của người đang dùng máy.
-  if (process.argv.includes('--game-offscreen')) { win.setFocusable(false); win.setSkipTaskbar(true); win.setPosition(0, 6000); win.once('ready-to-show', () => win.showInactive()); }
+  if (offscreen) { win.setFocusable(false); win.setSkipTaskbar(true); win.setPosition(0, 6000); win.once('ready-to-show', () => win.showInactive()); }
   else win.once('ready-to-show', () => win.show());
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen());

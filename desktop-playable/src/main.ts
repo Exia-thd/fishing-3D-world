@@ -28,17 +28,19 @@ import { Hud } from './ui/hud';
 import { Coach } from './ui/coach';
 import { RHYTHM_VI } from './physics/lureRhythm';
 import { Menus, Tab } from './ui/menus';
+import { RideCutscene } from './ui/rideCutscene';
 
 async function bootstrap() {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   const hud = new Hud(document.getElementById('hud-root')!);
+  const ride = new RideCutscene(document.getElementById('hud-root')!);
   hud.load('Đang mở sổ câu…', 5);
 
   const { species, maps } = await loadCanonicalDatasets();
   const store = new SaveStore(), prog = new Progression(store), cfg = prog.state.settings;
   const coach = hud.coach = new Coach(store);
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
@@ -83,7 +85,7 @@ async function bootstrap() {
   let ready = false;
   await setCharacter(cfg.character);
 
-  const maxDpr = () => Math.min(window.devicePixelRatio, cfg.quality === 'ultra' ? 1.5 : cfg.quality === 'high' ? 1.25 : 1.0);
+  const maxDpr = () => Math.min(window.devicePixelRatio, cfg.quality === 'ultra' ? 1.5 : cfg.quality === 'high' ? 1.25 : cfg.quality === 'medium' ? 1.0 : 0.85);
   let res = 1, slowFor = 0;
   const resize = () => {
     const w = window.innerWidth, h = window.innerHeight;
@@ -104,10 +106,11 @@ async function bootstrap() {
     angler.cameraOnlyLockOn = cfg.cameraOnlyLockOn;
     camera.fov = cfg.fov;
     camera.updateProjectionMatrix();
-    world.water.reflections = cfg.reflections;
+    renderer.toneMapping = cfg.quality === 'very_low' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    world.water.reflections = cfg.reflections && cfg.quality !== 'very_low';
     world.atmosphere.setShadowQuality(cfg.quality);
     world.water.setQuality(cfg.quality);
-    sky.density = cfg.quality === 'ultra' ? 1 : cfg.quality === 'high' ? 0.8 : 0.45;
+    sky.density = cfg.quality === 'ultra' ? 1 : cfg.quality === 'high' ? 0.8 : cfg.quality === 'medium' ? 0.45 : 0.22;
     post.setQuality(cfg.quality);
     audio.setVolume(cfg.volume);
     res = 1;
@@ -126,6 +129,7 @@ async function bootstrap() {
   guards.onRadio = () => audio.playRadio();
   guards.onWhistle = () => { audio.playWhistle(); angler.shake(0.3); };
   angler.onSplashIn = v => { world.spawnSplash(angler.root.position.clone().setY(0), v); audio.playSplash(v); };
+  angler.onPaddle = (pos, power) => { world.spawnRipple(pos, 0.45 + power * 0.25); if (power > 0.5) world.spawnSplash(pos, 0.2 * power); audio.playPaddle(power > 0.75); };
   physics.onSplashdown = () => { world.spawnSplash(physics.lurePos, 0.8); audio.playSplash(0.7); guards.noise(physics.lurePos.x, physics.lurePos.z, 6); };
   physics.onCounterSurgePrompt = () => { audio.playCounterSurgeAlert(); angler.shake(0.35); };
   physics.onCounterSurge = () => prog.counterSurge();
@@ -251,6 +255,8 @@ async function bootstrap() {
     const [ok] = await Promise.all([world.buildForMap(map), assets.ensureFish(species.filter(s => s.biomes.includes(map.biomeId)))]);
     if (!ok) return;
     current = map;
+    selectedMap = map;
+    ride.progress('Đang thả cá & bố trí bờ hồ…', 68);
     eco.configureForMap(map);
     audio.setShore(map.biomeId === 'AlpineMountainStream' ? 'stream' : eco.salinityPPT > 30 ? 'sea' : 'lap');
     physics.world = { bedHeight: world.sampleTerrainHeight, snags: world.submergedSnags };
@@ -265,6 +271,7 @@ async function bootstrap() {
     prog.visitMap(map.mapId);
     step(1 / 60);
     // Biên dịch shader khi màn che còn đang hiện để vào game không khựng.
+    ride.progress('Đang biên dịch ánh sáng & mặt nước…', 88);
     camera.updateMatrixWorld();
     // Ảnh soi bóng dùng bộ shader khác với màn hình, nên phải biên dịch cả hai, chạy song song.
     compileBoth(scene);
@@ -273,13 +280,32 @@ async function bootstrap() {
     guards.warm(draw);
     loading = false;
   };
+  let selectedMap: MapManifestRecord = current;
+  /** Chạy clip cỡi xe máy tới hồ câu song song với quá trình nạp bản đồ 3D. */
+  const rideToMap = async (m: MapManifestRecord, needLoad: boolean) => {
+    audio.unlock();
+    audio.silence();
+    let doneResolve!: () => void;
+    const rideDone = new Promise<void>(r => { doneResolve = r; });
+    ride.start(
+      { map: m, anglerName: characterOf(cfg.character).name, timeOfDay: eco.timeOfDay, rain01: eco.rain01 },
+      { onSpeed: (s, rev) => audio.updateBike(s, rev), onFinish: () => { audio.updateBike(0, 0); doneResolve(); } }
+    );
+    // Nhường 1 khung để cảnh xe máy hiện lên ngay lập tức trước khi nạp tài nguyên nặng.
+    await new Promise(r => setTimeout(r, 140));
+    if (needLoad) {
+      ride.progress(`Đang nạp ${m.displayNameVI}…`, 28);
+      try { await loadMap(m); } catch (e) { console.error(e); hud.toast('Không mở được bản đồ này.', 'warn'); loading = false; }
+    } else {
+      ride.progress(`Đang tiến gần ${m.displayNameVI}…`, 60);
+      await new Promise(r => setTimeout(r, 420));
+    }
+    ride.markLoaded();
+    await rideDone;
+  };
   const travel = async (m: MapManifestRecord) => {
     menus.show('none');
-    hud.load(`${m.country}…`, 60);
-    hud.cover(true, m.displayNameVI);
-    await new Promise(r => setTimeout(r, 460));
-    try { await loadMap(m); } catch (e) { console.error(e); hud.toast('Không mở được bản đồ này.', 'warn'); loading = false; }
-    hud.cover(false);
+    await rideToMap(m, true);
     lock();
   };
 
@@ -320,15 +346,49 @@ async function bootstrap() {
     paintTitle();
   };
   const quitApp = window.desktopApp ? () => { store.flush(); window.desktopApp!.quit(); } : undefined;
+  let applyGfxBusy = false;
+  const applyGraphics = async () => {
+    if (applyGfxBusy) return;
+    applyGfxBusy = true;
+    const prevLoading = loading;
+    loading = true;
+    const qNames: Record<typeof cfg.quality, string> = { very_low: 'Rất thấp', medium: 'Vừa', high: 'Cao', ultra: 'Siêu thực' };
+    hud.gfxLoad(true, `Đang áp dụng đồ hoạ: ${qNames[cfg.quality]}`, 'Đang điều chỉnh độ phân giải & bóng đổ…', 24);
+    // Nhường 2 khung để lớp loading hiện mượt trên màn hình trước khi GPU biên dịch lại shader.
+    await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+    try {
+      applySettings();
+      hud.gfxLoad(true, `Đang áp dụng đồ hoạ: ${qNames[cfg.quality]}`, 'Đang biên dịch shader ánh sáng & mặt nước…', 62);
+      await new Promise<void>(r => requestAnimationFrame(() => r()));
+      camera.updateMatrixWorld();
+      compileBoth(scene);
+      const programs = (renderer.info.programs ?? []) as unknown as { isReady(): boolean }[], t0 = performance.now();
+      while (performance.now() - t0 < 12000 && !programs.every(p => p.isReady())) {
+        const done = programs.filter(p => p.isReady()).length;
+        hud.gfxLoad(true, `Đang áp dụng đồ hoạ: ${qNames[cfg.quality]}`, 'Đang biên dịch shader ánh sáng & mặt nước…', 62 + (done / Math.max(1, programs.length)) * 30);
+        await new Promise(r => setTimeout(r, 16));
+      }
+      fresh = true;
+      draw();
+      hud.gfxLoad(true, `Đang áp dụng đồ hoạ: ${qNames[cfg.quality]}`, 'Hoàn tất!', 100);
+      await new Promise(r => setTimeout(r, 140));
+    } finally {
+      hud.gfxLoad(false);
+      loading = prevLoading;
+      applyGfxBusy = false;
+    }
+  };
   const menus: Menus = new Menus({
     maps, species, prog, store, physics, currentMap: () => current, info: () => hud.gpuLine,
     travel: m => void travel(m), resume, rest,
     chart: c => drawPaperMap(c, world, { player: { x: angler.root.position.x, z: angler.root.position.z, yaw: angler.yaw }, watched: trip.knowsWatched ? guards.watchedExit : -1, heat: heatNow(), stashed: i => prog.stashOf(`${current.mapId}:${i}`).length, guards: prog.fx.intel >= 2 ? guards.guards.map(q => q.root.position) : [] }),
     locked: () => (guards.alarmed ? 'Đang bị truy đuổi, cắt đuôi xong mới nghỉ hoặc đi nơi khác được.' : prog.state.penalty ? 'Đang trong màn phạt, xong mới nghỉ hoặc đi nơi khác được.' : ''),
-    loadoutChanged: () => applyLoadouts(physics, prog.state), perksChanged: applyPerks, difficultyChanged, settingsChanged: applySettings,
+    loadoutChanged: () => applyLoadouts(physics, prog.state), perksChanged: applyPerks, difficultyChanged, settingsChanged: applySettings, graphicsChanged: applyGraphics,
     setCharacter: async (id: string) => { await setCharacter(id); if (title) paintTitle(); },
     coin: () => audio.playCoin(),
-    isFullscreen, setFullscreen, backToTitle, quitApp
+    isFullscreen, setFullscreen, backToTitle, quitApp,
+    selectedMap: () => selectedMap,
+    pickTitleMap: (m: MapManifestRecord) => { selectedMap = m; resume(); }
   });
 
   document.addEventListener('pointerlockchange', () => {
@@ -344,7 +404,9 @@ async function bootstrap() {
   const TAB_KEYS: Record<string, Tab> = { KeyM: 'maps', KeyB: 'shop', Tab: 'shop', KeyN: 'skills', KeyF: 'log', KeyO: 'settings', KeyP: 'people' };
   window.addEventListener('keydown', e => {
     if (['Tab', 'Space', 'AltLeft', 'AltRight'].includes(e.code)) e.preventDefault();
-    if (e.repeat || loading) return;
+    if (e.repeat) return;
+    if (ride.isOpen) { if (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') ride.skip(); return; }
+    if (loading) return;
     if (title) { onTitleKey(e.code); return; }
     if (hud.panelOpen) { const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code); if (n) hud.pickPanel(Number(n[1]) - 1); return; }
     if (e.code in TAB_KEYS && !shown && !trip.mash) { const t = TAB_KEYS[e.code]; if (menus.tab === t) resume(); else openMenu(t); return; }
@@ -395,12 +457,12 @@ async function bootstrap() {
   let clockT = 1, last = performance.now(), elapsed = 0, hudT = 0, sonarT = 0, frames = 0, fpsT = 0, fps = 60, wasBite = false;
   const prev = new THREE.Vector3();
 
-  // Máy yếu hoặc nóng máy: hạ độ nét từng nấc để giữ nhịp, ưu tiên mượt hơn nét.
+  // Máy yếu hoặc nóng máy: hạ nhẹ độ nét nhưng giữ tối thiểu 0.85 để hình không bao giờ bị vỡ hạt.
   function tuneResolution() {
     const full = maxDpr();
     if (!cfg.autoRes) { if (res !== 1) { res = 1; renderer.setPixelRatio(full); post.resize(window.innerWidth, window.innerHeight, full); } return; }
-    slowFor = !loading && !menus.open && !document.hidden && fps < 45 ? slowFor + 1 : 0;
-    if (slowFor >= 4 && res > 0.65) { res -= 0.1; slowFor = 0; const dpr = full * res; renderer.setPixelRatio(dpr); post.resize(window.innerWidth, window.innerHeight, dpr); }
+    slowFor = !loading && !menus.open && !document.hidden && fps < 32 ? slowFor + 1 : 0;
+    if (slowFor >= 6 && res > 0.85) { res = Math.max(0.85, res - 0.08); slowFor = 0; const dpr = full * res; renderer.setPixelRatio(dpr); post.resize(window.innerWidth, window.innerHeight, dpr); }
   }
 
   function step(dt: number) {
@@ -514,7 +576,7 @@ async function bootstrap() {
     last = now;
     frames++; fpsT += raw;
     if (fpsT >= 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; hud.perf(fps, gpu); tuneResolution(); }
-    if (loading) return;
+    if (loading || ride.isOpen) return;
     const paused = (menus.open && !title) || hud.panelOpen || document.hidden;
     hud.visible(!title && (!paused || hud.panelOpen));
     // Bị ghì chặt mà bảng chọn đang mở: thời gian dừng, nhưng hai người vẫn thở và vẫn níu nhau chứ không đứng hình.
@@ -550,16 +612,19 @@ async function bootstrap() {
   const t = (titleEl = document.createElement('div'));
   t.id = 'title';
   let pick = Math.max(0, CHARACTERS.findIndex(c => c.id === angler.activeCharacterId)), busy = false;
-  const qualLabel: Record<typeof cfg.quality, string> = { medium: 'Vừa', high: 'Cao', ultra: 'Siêu thực' };
+  const qualLabel: Record<typeof cfg.quality, string> = { very_low: 'Rất thấp', medium: 'Vừa', high: 'Cao', ultra: 'Siêu thực' };
   const startPlay = async () => {
     if (busy) return;
-    if (angler.activeCharacterId !== cfg.character) { busy = true; await setCharacter(cfg.character); busy = false; }
+    busy = true;
+    if (angler.activeCharacterId !== cfg.character) await setCharacter(cfg.character);
     title = false;
     menus.show('none');
     guards.lights.stage(null);
-    angler.showGear(true);
     t.classList.add('hide');
+    await rideToMap(selectedMap, selectedMap.mapId !== current.mapId);
+    angler.showGear(true);
     angler.resetPosition();
+    busy = false;
     lock();
     if (prog.state.penalty === 'choose') penaltyPanel();
   };
@@ -570,6 +635,13 @@ async function bootstrap() {
     paintTitle();
     await setCharacter(CHARACTERS[pick].id, true);
     busy = false;
+  };
+  const stepMap = (delta: number) => {
+    const avail = maps.filter(m => prog.canVisit(m, maps));
+    if (!avail.length) return;
+    const idx = Math.max(0, avail.findIndex(m => m.mapId === selectedMap.mapId));
+    selectedMap = avail[(idx + delta + avail.length) % avail.length];
+    paintTitle();
   };
   setTitleVisible = (on: boolean) => {
     if (!titleEl) return;
@@ -584,6 +656,8 @@ async function bootstrap() {
     if (!busy && idx >= 0 && menus.open) pick = idx;
     const c = CHARACTERS[pick], own = prog.owns(c.id), n = CHARACTERS.filter(q => prog.owns(q.id)).length;
     const fs = isFullscreen();
+    const sm = selectedMap, salt = sm.salinityPPT > 15 ? 'nước mặn' : sm.salinityPPT > 2 ? 'nước lợ' : 'nước ngọt';
+    const openMapsCount = maps.filter(m => prog.canVisit(m, maps)).length;
     t.innerHTML = `
       <div class="title-top">
         <div class="title-meta"><span>v8.4.1</span><span>Cấp ${prog.state.level}</span><b>${formatVnd(prog.state.cashVnd)}</b><span>Đồ hoạ: ${qualLabel[cfg.quality]}</span></div>
@@ -592,16 +666,25 @@ async function bootstrap() {
         <button data-t="mute" title="Bật/tắt âm thanh">${cfg.volume > 0 ? '🔊' : '🔇'}</button>
       </div>
       <h1>Câu Trộm Cá</h1>
-      <p>${current.displayNameVI}. Câu trộm, bỏ giỏ, chạy ra lối thoát mới bán được. Có người gác, có drone, và có một món nợ phải trả mỗi đêm.</p>
+      <p>Câu trộm, bỏ giỏ, chạy ra lối thoát mới bán được. Có người gác, có drone, và có một món nợ phải trả mỗi đêm.</p>
       <div class="cast ${own ? '' : 'locked'}">
         <button data-n="-1" aria-label="Người trước">‹</button>
         <div><b>${c.name}</b><span>${c.job}</span><em>${c.active ? '<kbd>G</kbd>' : ''}${c.skill}: ${c.say}</em>${own ? '' : unlockText(c, prog)}</div>
         <button data-n="1" aria-label="Người sau">›</button>
         <footer class="cast-foot"><span>${pick + 1}/${CHARACTERS.length} · đã mở ${n} · <kbd>←</kbd><kbd>→</kbd> đổi người</span><button data-t="people" class="cast-all">Xem cả ${CHARACTERS.length} người</button></footer>
       </div>
+      <div class="map-pick">
+        <button data-m="-1" aria-label="Hồ trước">‹</button>
+        <div class="map-pick-card" style="--tint:${/^#[0-9a-f]{6}$/i.test(sm.waterTintHex) ? sm.waterTintHex : '#3b5c49'}">
+          <div><b>${sm.displayNameVI}</b><small>${sm.country} · ${salt} · ${sm.baseWaterTempC.toFixed(0)}°C · ${openMapsCount}/${maps.length} hồ</small></div>
+          <button data-t="maps" class="map-pick-btn">Đổi hồ <kbd>M</kbd></button>
+        </div>
+        <button data-m="1" aria-label="Hồ sau">›</button>
+      </div>
       <div class="who diff">${DIFFICULTIES.map(q => `<button data-d="${q.id}" class="${q === prog.difficulty ? 'act' : ''}" title="${q.note}" ${q !== prog.difficulty && (prog.state.basket.length || prog.state.penalty) ? 'disabled' : ''}>${q.name}</button>`).join('')}</div>
       <div class="title-acts">
-        <button id="btn-start-play">${own ? (prog.state.totalCaught ? 'Câu tiếp' : 'Bắt đầu câu') : `Chơi bằng ${characterOf(cfg.character).name}`}</button>
+        <button id="btn-start-play">${own ? (prog.state.totalCaught ? 'Lên xe câu tiếp' : 'Lên xe đi câu') : `Lên xe bằng ${characterOf(cfg.character).name}`}</button>
+        <button data-t="maps" class="title-sec">Bản đồ</button>
         <button data-t="settings" class="title-sec">Cài đặt</button>
         <button data-t="controls" class="title-sec">Điều khiển</button>
         ${quitApp ? `<button data-t="quit" class="title-sec quit">Thoát game</button>` : ''}
@@ -609,6 +692,7 @@ async function bootstrap() {
   };
   onTitleKey = (code: string) => {
     if (code === 'Escape' && menus.open) { resume(); return; }
+    if (code === 'KeyM') { if (menus.tab === 'maps') resume(); else openMenu('maps', true); return; }
     if (code === 'KeyO') { if (menus.tab === 'settings') resume(); else openMenu('settings', true); return; }
     if (code === 'KeyH') { if (menus.tab === 'controls') resume(); else openMenu('controls', true); return; }
     if (code === 'KeyP') { if (menus.tab === 'people') resume(); else openMenu('people', true); return; }
@@ -622,8 +706,10 @@ async function bootstrap() {
     const b = (e.target as HTMLElement).closest('button');
     if (busy || !b) return;
     if (b.dataset.n) { await stepPick(Number(b.dataset.n)); }
+    else if (b.dataset.m) { stepMap(Number(b.dataset.m)); }
     else if (b.dataset.buy) { if (prog.buyCharacter(b.dataset.buy)) { audio.unlock(); audio.playCoin(); await setCharacter(b.dataset.buy); } paintTitle(); }
     else if (b.dataset.d) { if (prog.setDifficulty(Number(b.dataset.d))) difficultyChanged(); paintTitle(); }
+    else if (b.dataset.t === 'maps') openMenu('maps', true);
     else if (b.dataset.t === 'settings') openMenu('settings', true);
     else if (b.dataset.t === 'controls') openMenu('controls', true);
     else if (b.dataset.t === 'people') openMenu('people', true);

@@ -224,6 +224,23 @@ export class Humanoid {
     rotateWorld(this.bone('Spine1'), dq);
     rotateWorld(this.bone('Spine2'), dq);
   }
+  /** Tư thế ngồi vững trên sạp xuồng: đùi duỗi ra trước, cẳng chân gập xuống đặt gọn trên đáy xuồng. */
+  public poseSeated(sideAxis: THREE.Vector3, upAxis: THREE.Vector3, weight = 1) {
+    if (weight <= 0.01) return;
+    const lt = this.bone('L_Thigh'), rt = this.bone('R_Thigh'), lc = this.bone('L_Calf'), rc = this.bone('R_Calf');
+    const lf = this.bone('L_Foot'), rf = this.bone('R_Foot');
+    if (!lt || !rt || !lc || !rc) return;
+    // Xoay đùi lên phía trước (-1.36 rad quanh trục +X trái) và hơi mở hai đầu gối cho tự nhiên
+    rotateWorld(lt, q1.setFromAxisAngle(sideAxis, -1.36 * weight).clone());
+    rotateWorld(lt, q1.setFromAxisAngle(upAxis, 0.14 * weight).clone());
+    rotateWorld(rt, q1.setFromAxisAngle(sideAxis, -1.36 * weight).clone());
+    rotateWorld(rt, q1.setFromAxisAngle(upAxis, -0.14 * weight).clone());
+    // Gập cẳng chân hướng xuống đáy xuồng (+1.46 rad)
+    rotateWorld(lc, q1.setFromAxisAngle(sideAxis, 1.46 * weight).clone());
+    rotateWorld(rc, q1.setFromAxisAngle(sideAxis, 1.46 * weight).clone());
+    if (lf) rotateWorld(lf, q1.setFromAxisAngle(sideAxis, -0.12 * weight).clone());
+    if (rf) rotateWorld(rf, q1.setFromAxisAngle(sideAxis, -0.12 * weight).clone());
+  }
   public turnHead(axis: THREE.Vector3, angle: number) { rotateWorld(this.bone('Head'), new THREE.Quaternion().setFromAxisAngle(axis, angle)); }
 
   /**

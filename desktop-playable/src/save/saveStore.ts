@@ -57,7 +57,7 @@ export interface SaveData {
   stash: Record<string, BasketFish[]>;
   /** Đang bị rượt ở bản đồ nào; tắt game giữa chừng thì vùng đó nóng thêm. */
   hunted: string;
-  settings: { relaxed: boolean; difficulty: number; character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; hintsAlways: boolean; quickKeys: boolean; juice: boolean; quality: 'medium' | 'high' | 'ultra'; mouseSens: number; invertY: boolean };
+  settings: { relaxed: boolean; difficulty: number; character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; hintsAlways: boolean; quickKeys: boolean; juice: boolean; quality: 'very_low' | 'medium' | 'high' | 'ultra'; mouseSens: number; invertY: boolean };
 }
 
 const KEY = 'abyssal_horizon_save_v2';
@@ -116,7 +116,7 @@ export function parseSave(raw: string | null): SaveData {
       ...base.settings,
       ...(p.settings ?? {}),
       difficulty: Math.max(0, Math.min(3, Math.floor(num(p.settings?.difficulty, 1)))),
-      quality: p.settings?.quality === 'medium' || p.settings?.quality === 'high' || p.settings?.quality === 'ultra' ? p.settings.quality : 'high',
+      quality: p.settings?.quality === 'very_low' || p.settings?.quality === 'medium' || p.settings?.quality === 'high' || p.settings?.quality === 'ultra' ? p.settings.quality : 'high',
       mouseSens: Math.max(0.4, Math.min(2.0, num(p.settings?.mouseSens, 1.0))),
       invertY: p.settings?.invertY === true
     }

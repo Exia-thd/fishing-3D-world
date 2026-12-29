@@ -105,13 +105,13 @@ export function foliageMaterial(kind: LeafKind, color: number, sway: number): TH
   const m = new THREE.MeshStandardMaterial({
     map: pair?.map ?? null,
     normalMap: pair?.normal ?? null,
-    normalScale: new THREE.Vector2(1.05, 1.05),
+    normalScale: new THREE.Vector2(0.75, 0.75),
     color,
-    alphaTest: kind === 'grass' ? 0 : 0.40,
+    alphaTest: kind === 'grass' ? 0 : 0.42,
     side: THREE.DoubleSide,
-    roughness: kind === 'grass' ? 0.72 : 0.74,
+    roughness: kind === 'grass' ? 0.84 : 0.82,
     metalness: 0.0,
-    envMapIntensity: 0.72,
+    envMapIntensity: kind === 'grass' ? 0.38 : 0.45,
     vertexColors: true
   });
   m.onBeforeCompile = (sh) => {
@@ -141,6 +141,9 @@ export function foliageMaterial(kind: LeafKind, color: number, sway: number): TH
           float _wrap = clamp(dot(geometryNormal, _sunV) * 0.4 + 0.45, 0.0, 1.0);
           vec3 _sss = diffuseColor.rgb * vec3(0.88, 1.05, 0.30) * min(SUN_COL, vec3(1.4)) * DAY * (_back * 0.36 + _wrap * 0.06) * vLeafTip;
           reflectedLight.directDiffuse += _sss;
+          // Ban đêm giữ sắc lá trầm hài hoà với sương đêm, tránh cây xa bị đốm trắng/đen gắt
+          reflectedLight.indirectDiffuse *= mix(1.0, 0.72, NIGHT);
+          reflectedLight.indirectSpecular *= mix(1.0, 0.25, NIGHT);
         }
         #endif`);
   };
@@ -192,10 +195,10 @@ export function makeTree(kind: TreeKind, seed: number, far = false): PlantDef {
     return { wood: W, leaf: L, leafKind: 'broad', leafColor: 0x5d8a3a, sway: 0.1, height: 8, trunkR: 0.3, bark: 0x8a7a66, ...o };
   };
   const clump = (at: THREE.Vector3, size0: number, n0: number, c: THREE.Vector3, R: number) => {
-    const n = far ? Math.ceil(n0 / 3) : n0, size = far ? size0 * 1.45 : size0;
+    const n = far ? Math.ceil(n0 / 2) : n0, size = far ? size0 * 1.38 : size0;
     for (let i = 0; i < n; i++) {
       const g = card(size * (0.8 + r() * 0.5), size * (0.8 + r() * 0.5), at.clone().add(V((r() - 0.5) * size * 0.8, (r() - 0.5) * size * 0.6, (r() - 0.5) * size * 0.8)), new THREE.Euler((r() - 0.5) * 1.5, r() * 6.28, (r() - 0.5) * 1.2), c);
-      leaf.push(tint(g, (x, y, z) => 0.5 + 0.55 * Math.min(1, Math.hypot(x - c.x, (y - c.y) * 1.2, z - c.z) / R)));
+      leaf.push(tint(g, (x, y, z) => 0.68 + 0.36 * Math.min(1, Math.hypot(x - c.x, (y - c.y) * 1.15, z - c.z) / R)));
     }
   };
 
@@ -303,7 +306,7 @@ export function grassTuft(blades: number, h: number, w: number, spread: number, 
     const cx = Math.cos(f) * w, cz = Math.sin(f) * w, base = pos.length / 3;
     for (let k = 0; k <= 3; k++) {
       const u = k / 3, t = 1 - Math.pow(u, 1.6), ox = -Math.sin(f) * bend * u * u, oz = Math.cos(f) * bend * u * u;
-      for (const s of k === 3 ? [0] : [-1, 1]) { pos.push(x + ox + cx * s * t, H * u, z + oz + cz * s * t); nor.push(ox * 0.4, 1, oz * 0.4); const c = tone * (0.24 + 0.76 * u); col.push(c * 0.94, c, c * 0.88); }
+      for (const s of k === 3 ? [0] : [-1, 1]) { pos.push(x + ox + cx * s * t, H * u, z + oz + cz * s * t); nor.push(ox * 0.4, 1, oz * 0.4); const c = tone * (0.28 + 0.68 * u); col.push(c * (0.88 + 0.16 * u), c * (0.96 + 0.04 * u), c * (0.76 - 0.06 * u)); }
     }
     for (let k = 0; k < 2; k++) { const i = base + k * 2; idx.push(i, i + 1, i + 2, i + 1, i + 3, i + 2); }
     idx.push(base + 4, base + 5, base + 6);
