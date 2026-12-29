@@ -40,6 +40,8 @@ export class NarakaAnglerController {
   public isCrouching = false;
   public isClimbing = false;
   public baseFov = 66;
+  public mouseSens = 1.0;
+  public invertY = false;
   public cameraOnlyLockOn = true;
   public holdToReel = true;
   public lockOnEnabled = false;
@@ -781,7 +783,8 @@ export class NarakaAnglerController {
     this.activeRig = this.underwaterToggle && wet ? 'CR_UnderwaterCam' : p === 'FishHooked' ? 'CR_DynamicFight' : p === 'ChargingCast' ? 'CR_CastAimOTS' : this.isCrouching ? 'CR_StealthSight' : 'CR_Exploration';
     this.polarizedActive = this.activeRig === 'CR_StealthSight' || this.activeRig === 'CR_CastAimOTS';
 
-    const sens = 0.0022;
+    const sens = 0.0022 * this.mouseSens;
+    const ySign = this.invertY ? -1 : 1;
     this.lookHold = Math.abs(look.x) + Math.abs(look.y) > 1 ? 1.5 : Math.max(0, this.lookHold - dt);
     if (this.lookHold > 1.4) this.aim = null;
     if ((p === 'Idle' || p === 'ChargingCast') && this.aim) {
@@ -796,12 +799,12 @@ export class NarakaAnglerController {
       this.freePitch = damp(this.freePitch, 0, 10, dt);
     } else if (alt) {
       this.freeYaw -= look.x * sens;
-      this.freePitch = THREE.MathUtils.clamp(this.freePitch + look.y * sens, -0.7, 0.7);
+      this.freePitch = THREE.MathUtils.clamp(this.freePitch + look.y * sens * ySign, -0.7, 0.7);
     } else {
       this.freeYaw = damp(this.freeYaw, 0, 10, dt);
       this.freePitch = damp(this.freePitch, 0, 10, dt);
       this.yaw -= look.x * sens;
-      this.pitch = THREE.MathUtils.clamp(this.pitch + look.y * sens, -0.55, 1.15);
+      this.pitch = THREE.MathUtils.clamp(this.pitch + look.y * sens * ySign, -0.55, 1.15);
     }
     if (this.lockOnEnabled && !alt && wet) {
       const d = this.physics.lurePos.clone().sub(this.root.position);
