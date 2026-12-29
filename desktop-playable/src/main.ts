@@ -387,6 +387,7 @@ async function bootstrap() {
       angler.showGear(false);
       angler.humanoid?.play('idle', 1, 0.2);
       angler.humanoid?.update(dt); angler.root.rotation.y = Math.PI - a + 0.35; // quay mặt ra cho thấy đang chọn ai
+      guards.lights.stage(p, angler.root.rotation.y, world.atmosphere.night01);
       camera.position.set(p.x + Math.sin(a) * 3.4, p.y + 1.7, p.z - Math.cos(a) * 3.4);
       camera.position.y = Math.max(camera.position.y, world.sampleTerrainHeight(camera.position.x, camera.position.z) + 0.6);
       camera.lookAt(p.x + 0.9, p.y + 1.35, p.z + 3);
@@ -521,7 +522,7 @@ async function bootstrap() {
     if (b.dataset.n) { busy = true; pick = (pick + Number(b.dataset.n) + CHARACTERS.length) % CHARACTERS.length; paint(); await setCharacter(CHARACTERS[pick].id, true); busy = false; }
     else if (b.dataset.buy) { if (prog.buyCharacter(b.dataset.buy)) { audio.unlock(); audio.playCoin(); await setCharacter(b.dataset.buy); } paint(); }
     else if (b.dataset.d) { if (prog.setDifficulty(Number(b.dataset.d))) difficultyChanged(); paint(); }
-    else if (b.id === 'btn-start-play') { if (angler.activeCharacterId !== cfg.character) { busy = true; await setCharacter(cfg.character); busy = false; } title = false; angler.showGear(true); t.remove(); angler.resetPosition(); lock(); if (prog.state.penalty === 'choose') penaltyPanel(); }
+    else if (b.id === 'btn-start-play') { if (angler.activeCharacterId !== cfg.character) { busy = true; await setCharacter(cfg.character); busy = false; } title = false; guards.lights.stage(null); angler.showGear(true); t.remove(); angler.resetPosition(); lock(); if (prog.state.penalty === 'choose') penaltyPanel(); }
   });
   hud.el('menu-root').after(t);
   hud.cover(false);

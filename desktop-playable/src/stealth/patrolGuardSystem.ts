@@ -72,7 +72,7 @@ export class PatrolGuardSystem {
   public tracks: () => { x: number; z: number; age: number }[] = () => [];
   public onTracks?: () => void;
 
-  private lights = new LightPool();
+  public readonly lights = new LightPool();
   private fans: { m: THREE.Mesh; mat: THREE.MeshBasicMaterial; g: Guard | null; t: number }[] = [];
   private token = 0; private grace = 0; private cooldown = 0; private wary = 0; private searchT = 0; private pathBudget = 0; private clock = 0; private barkT = 0; private hushOk = 0;
   /** Tin báo: chỗ thấy lần cuối, hướng chạy, và bao lâu nữa thì người khác nghe được qua bộ đàm. */
