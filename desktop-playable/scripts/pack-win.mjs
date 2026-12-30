@@ -13,6 +13,7 @@ console.log('[PackWin] Packaging AbyssalHorizon3D.exe for win32 x64...');
 const appPaths = await packager({
   dir: appDir,
   name: 'AbyssalHorizon3D',
+  icon: path.join(appDir, 'electron', 'icon.ico'),
   platform: 'win32',
   arch: 'x64',
   out: outDir,

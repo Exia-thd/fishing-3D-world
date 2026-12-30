@@ -19,6 +19,7 @@ function shipAssets(): Plugin {
       fs.cpSync(path.resolve(__dirname, 'public/assets/audio'), path.resolve(out, 'assets/audio'), { recursive: true });
       fs.cpSync(path.resolve(__dirname, 'node_modules/three/examples/jsm/libs/basis'), path.resolve(out, 'basis'), { recursive: true, filter: f => !f.endsWith('.md') });
       fs.copyFileSync(path.resolve(__dirname, '../ASSET_LICENSES.csv'), path.resolve(out, 'ASSET_LICENSES.csv'));
+      fs.copyFileSync(path.resolve(__dirname, 'public/favicon.png'), path.resolve(out, 'favicon.png'));
     }
   };
 }

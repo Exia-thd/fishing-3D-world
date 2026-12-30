@@ -1,6 +1,13 @@
 export type Shore = 'lap' | 'stream' | 'sea';
+export type BgmMood = 'lobby' | 'day' | 'night' | 'chase' | 'none';
 type Bed = Shore | 'frogs' | 'dawn' | 'cicada';
 const BEDS: Bed[] = ['lap', 'stream', 'sea', 'frogs', 'dawn', 'cicada'];
+const BGM_FILE: Record<Exclude<BgmMood, 'none'>, string> = {
+  lobby: './assets/audio/bgm_lobby.mp3',
+  day: './assets/audio/bgm_day.mp3',
+  night: './assets/audio/bgm_night.mp3',
+  chase: './assets/audio/bgm_chase.mp3'
+};
 const SPLASHES = ['splash1', 'splash3', 'splash4', 'splash5', 'splash6'], PLOPS = ['splash2', 'splash7'];
 
 /** Nền thiên nhiên và tiếng nước là bản thu thật; tiếng máy, dây, bước chân, cảnh báo tạo bằng Web Audio. Bản thu chưa nạp xong thì dùng tiếng tổng hợp. */
@@ -12,6 +19,9 @@ export class FishingAudioSynth {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private volume = 0.8;
+  private musicVol = 0.5;
+  private bgm = new Map<Exclude<BgmMood, 'none'>, { el: HTMLAudioElement; vol: number }>();
+  private bgmReady = false;
   private dcOsc: OscillatorNode | null = null;
   private dcGain: GainNode | null = null;
   private water: GainNode | null = null;
@@ -28,8 +38,38 @@ export class FishingAudioSynth {
     this.volume = Math.max(0, Math.min(1, v));
     if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.05);
   }
+  public setMusicVolume(v: number) {
+    this.musicVol = Math.max(0, Math.min(1, v));
+  }
+
+  /** Nhạc nền thích ứng theo ngữ cảnh (sảnh / câu ban ngày / câu đêm / rượt đuổi & cá khủng), chuyển âm mượt bằng crossfade. */
+  public updateMusic(dt: number, mood: BgmMood, duck = 1) {
+    if (typeof Audio === 'undefined') return;
+    const cap = this.volume * this.musicVol * 0.52 * Math.max(0, Math.min(1, duck));
+    if (mood !== 'none' && cap > 0.004 && !this.bgm.has(mood)) {
+      const el = new Audio(BGM_FILE[mood]);
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 0;
+      this.bgm.set(mood, { el, vol: 0 });
+    }
+    const rate = Math.min(1, dt * 0.85);
+    for (const [k, item] of this.bgm) {
+      const target = k === mood ? cap : 0;
+      if (target > 0.004 && item.el.paused && (this.bgmReady || this.ctx)) {
+        void item.el.play().catch(() => {});
+      }
+      item.vol += (target - item.vol) * rate;
+      if (item.vol < 0.002 && target === 0) {
+        item.vol = 0;
+        if (!item.el.paused) item.el.pause();
+      }
+      item.el.volume = Math.max(0, Math.min(1, item.vol));
+    }
+  }
 
   public unlock() {
+    this.bgmReady = true;
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {}); return; }
     try { this.ctx = new AudioContext(); } catch { return; }
     const c = this.ctx;

@@ -57,7 +57,7 @@ export interface SaveData {
   stash: Record<string, BasketFish[]>;
   /** Đang bị rượt ở bản đồ nào; tắt game giữa chừng thì vùng đó nóng thêm. */
   hunted: string;
-  settings: { relaxed: boolean; difficulty: number; character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; hintsAlways: boolean; quickKeys: boolean; miniMap: boolean; juice: boolean; quality: 'very_low' | 'medium' | 'high' | 'ultra'; mouseSens: number; invertY: boolean };
+  settings: { relaxed: boolean; difficulty: number; character: string; freeRoam: boolean; fov: number; holdToReel: boolean; cameraOnlyLockOn: boolean; reflections: boolean; autoRes: boolean; volume: number; musicVolume: number; hintsAlways: boolean; quickKeys: boolean; miniMap: boolean; juice: boolean; quality: 'very_low' | 'medium' | 'high' | 'ultra'; mouseSens: number; invertY: boolean };
 }
 
 const KEY = 'abyssal_horizon_save_v2';
@@ -69,7 +69,7 @@ export function freshSave(): SaveData {
     records: {}, basket: [], upgrades: { rod: [0, 0, 0, 0], reel: [0, 0, 0, 0], line: [0, 0, 0, 0] },
     perks: {}, unlocked: [], stats: {}, ownedLures: [], slotLure: ['', '', '', ''], lastMapId: 'MAP_001', coach: {}, lossStreak: 0,
     clock: 16.5, night: { n: 0, active: false, delivered: 0, quota: 800000, begged: false }, debt: 0, misses: 0, heldSlot: -1, penalty: '', heat: {}, stash: {}, hunted: '',
-    settings: { relaxed: false, difficulty: 1, character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8, hintsAlways: false, quickKeys: true, miniMap: true, juice: true, quality: 'high', mouseSens: 1.0, invertY: false }
+    settings: { relaxed: false, difficulty: 1, character: 'angler_m', freeRoam: false, fov: 66, holdToReel: true, cameraOnlyLockOn: true, reflections: true, autoRes: true, volume: 0.8, musicVolume: 0.5, hintsAlways: false, quickKeys: true, miniMap: true, juice: true, quality: 'high', mouseSens: 1.0, invertY: false }
   };
 }
 
@@ -118,6 +118,7 @@ export function parseSave(raw: string | null): SaveData {
       difficulty: Math.max(0, Math.min(3, Math.floor(num(p.settings?.difficulty, 1)))),
       quality: p.settings?.quality === 'very_low' || p.settings?.quality === 'medium' || p.settings?.quality === 'high' || p.settings?.quality === 'ultra' ? p.settings.quality : 'high',
       mouseSens: Math.max(0.4, Math.min(2.0, num(p.settings?.mouseSens, 1.0))),
+      musicVolume: Math.max(0, Math.min(1, num(p.settings?.musicVolume, base.settings.musicVolume))),
       invertY: p.settings?.invertY === true
     }
   };

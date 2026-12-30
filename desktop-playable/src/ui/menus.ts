@@ -10,8 +10,8 @@ import { esc } from './hud';
 import { LEGEND } from './paperMap';
 
 export type Tab = 'none' | 'pause' | 'maps' | 'shop' | 'people' | 'skills' | 'log' | 'settings' | 'controls';
-const TABS: [Tab, string, string][] = [['pause', 'Tạm dừng', 'Esc'], ['maps', 'Bản đồ', 'M'], ['shop', 'Cửa hàng', 'B'], ['people', 'Nhân vật', 'P'], ['skills', 'Nâng cấp', 'N'], ['log', 'Sổ cá', 'F'], ['settings', 'Cài đặt', 'O']];
-const TITLE_TABS: [Tab, string, string][] = [['maps', 'Bản đồ', 'M'], ['people', 'Nhân vật', 'P'], ['settings', 'Cài đặt', 'O'], ['controls', 'Điều khiển', 'H']];
+const TABS: [Tab, string, string][] = [['pause', 'Hệ thống', 'Esc'], ['maps', 'Bản đồ', 'M'], ['shop', 'Cửa hàng', 'B'], ['people', 'Nhân vật', 'P'], ['skills', 'Nâng cấp', 'N'], ['log', 'Sổ cá', 'F'], ['settings', 'Cài đặt', 'O'], ['controls', 'Điều khiển', 'H']];
+const TITLE_TABS: [Tab, string, string][] = [['pause', 'Hệ thống', 'Esc'], ['maps', 'Bản đồ', 'M'], ['people', 'Nhân vật', 'P'], ['settings', 'Cài đặt', 'O'], ['controls', 'Điều khiển', 'H']];
 
 const MOVE_CONTROLS: [string, string][] = [
   ['W A S D', 'Đi lại'],
@@ -34,7 +34,6 @@ const FISH_CONTROLS: [string, string][] = [
   ['` / Q', 'Khoá góc nhìn mồi, đánh dấu chỗ ném'],
   ['J / H / F11', 'Ẩn hiện nhiệm vụ / bảng phím / toàn màn hình']
 ];
-const CONTROLS: [string, string][] = [...MOVE_CONTROLS, ...FISH_CONTROLS];
 
 const QUALITY_INFO: Record<SaveData['settings']['quality'], string> = {
   very_low: 'Cho máy không có card rời: tắt hậu kỳ, tắt phản chiếu nước, giảm bóng đổ và hạt mưa để đạt FPS cao nhất.',
@@ -56,6 +55,7 @@ export interface MenuHost {
 export class Menus {
   public tab: Tab = 'none';
   public titleMode = false;
+  private confirmQuit = false;
   private biome = 'ALL';
   private logFilter: 'all' | 'here' | 'caught' = 'here';
   private slot = 0;
@@ -65,9 +65,17 @@ export class Menus {
     this.root.addEventListener('input', e => this.input(e.target as HTMLInputElement));
   }
   public get open() { return this.tab !== 'none'; }
+  public get confirmingQuit() { return this.confirmQuit; }
+  public cancelQuit() { if (this.confirmQuit) { this.confirmQuit = false; this.render(); } }
+  public openQuitConfirm(fromTitle = false) {
+    if (this.tab === 'none') { this.tab = 'pause'; this.titleMode = fromTitle; }
+    this.confirmQuit = true;
+    this.render();
+  }
   public show(tab: Tab, fromTitle = false) {
     this.tab = tab;
     this.titleMode = tab !== 'none' && fromTitle;
+    this.confirmQuit = false;
     if (tab === 'shop') this.slot = this.h.physics.activeSlotIdx;
     this.render();
   }
@@ -76,17 +84,29 @@ export class Menus {
     if (this.tab === 'none') { this.root.innerHTML = ''; return; }
     const old = this.root.querySelector('.scroll')?.scrollTop ?? 0, same = this.root.dataset.tab === this.tab;
     this.root.dataset.tab = this.tab;
+    const quitModal = this.confirmQuit ? `<div class="nk-confirm-wrap" data-a="cancelquit"><div class="nk-confirm" data-a="noop">
+      <div class="nk-confirm-tag">HỆ THỐNG</div>
+      <h2>THOÁT TRÒ CHƠI?</h2>
+      <p>Tiến trình câu cá, tiền và trang bị của bạn đã được tự động lưu an toàn.</p>
+      <div class="nk-confirm-acts">
+        <button data-a="cancelquit" class="nk-cbtn">Hủy bỏ <kbd>Esc</kbd></button>
+        <button data-a="quit" class="nk-cbtn nk-cdanger">⏻ Thoát game ngay</button>
+      </div>
+    </div></div>` : '';
+    if (this.tab === 'pause') {
+      this.root.innerHTML = `${this.pause()}${quitModal}`;
+      return;
+    }
     const body = this.tab === 'maps' ? this.maps()
       : this.tab === 'shop' ? this.shop()
       : this.tab === 'people' ? peoplePage(this.h.prog, this.titleMode ? '' : this.h.locked())
       : this.tab === 'skills' ? this.skills()
       : this.tab === 'log' ? this.log()
       : this.tab === 'settings' ? this.settings()
-      : this.tab === 'controls' ? this.controls()
-      : this.pause();
+      : this.controls();
     const tabs = this.titleMode ? TITLE_TABS : TABS;
-    const closeLabel = this.titleMode ? 'Quay lại' : 'Câu tiếp';
-    this.root.innerHTML = `<div class="menu ${this.titleMode ? 'title-overlay' : ''}"><nav>${tabs.map(([t, l, k]) => `<button data-a="tab" data-v="${t}" class="${t === this.tab ? 'act' : ''}">${l}<kbd>${k}</kbd></button>`).join('')}<span class="grow"></span><b class="cash">${formatVnd(this.h.prog.state.cashVnd)}</b><button data-a="resume" class="primary">${closeLabel}</button></nav><div class="scroll">${body}</div></div>`;
+    const closeLabel = this.titleMode ? 'Quay lại sảnh' : 'Câu tiếp';
+    this.root.innerHTML = `<div class="menu ${this.titleMode ? 'title-overlay' : ''}"><nav>${tabs.map(([t, l, k]) => `<button data-a="tab" data-v="${t}" class="${t === this.tab ? 'act' : ''}">${l}<kbd>${k}</kbd></button>`).join('')}<span class="grow"></span><b class="cash">${formatVnd(this.h.prog.state.cashVnd)}</b>${this.h.quitApp ? `<button data-a="askquit" class="nav-quit" title="Thoát game">⏻ Thoát</button>` : ''}<button data-a="resume" class="primary">${closeLabel}</button></nav><div class="scroll">${body}</div></div>${quitModal}`;
     const c = this.root.querySelector('canvas.chart') as HTMLCanvasElement | null; if (c && !this.titleMode) this.h.chart(c);
     if (same) this.root.querySelector('.scroll')!.scrollTop = old;
   }
@@ -99,17 +119,59 @@ export class Menus {
     </section>`;
   }
 
+  /** Menu ESC kiểu Naraka: cột thao tác sắc nét không cần cuộn, Cài đặt / Về sảnh / Thoát game luôn thấy ngay. */
   private pause() {
     const s = this.h.prog.state;
-    const lk = this.h.locked(), g = s.night;
-    return `<section class="cols"><div><h3>Điều khiển</h3><dl class="controls">${CONTROLS.map(([k, d]) => `<dt>${esc(k)}</dt><dd>${esc(d)}</dd>`).join('')}</dl></div>
-      <div><h3>Nghỉ tới</h3><div class="row">${[[5.6, 'Bình minh'], [11, 'Trưa'], [17.1, 'Hoàng hôn'], [21, 'Đêm']].map(([v, l]) => `<button data-a="rest" data-v="${v}" ${lk ? 'disabled' : ''}>${l}</button>`).join('')}</div>
-      <p class="note">${lk ? esc(lk) : 'Bình minh và hoàng hôn cá ăn mạnh nhất. Ban đêm khó bị nhìn thấy hơn, nhưng drone soi được thân nhiệt. Nghỉ qua 6 giờ sáng là chốt sổ đêm nay.'}</p>
-      ${s.settings.relaxed ? '' : `<h3>Sổ nợ</h3><div class="line"><div><b>${g.active ? `Đêm ${g.n}` : 'Đêm tới'}</b><small>Hụt một đêm: phần thiếu cộng 20% vào nợ. Hai đêm liền: bị giữ một bộ cần. Ba đêm liền: vào màn phạt.</small></div><span class="cash">${formatVnd(g.delivered)} / ${formatVnd(g.quota)}</span></div>${s.debt > 0 ? `<div class="line"><div><b>Đang nợ ${formatVnd(s.debt)}</b><small>${s.heldSlot >= 0 ? 'Trả đủ thì lấy lại được bộ cần đang bị giữ' : `Đã hụt ${s.misses} đêm liền`}</small></div><button data-a="debt" ${s.cashVnd > 0 ? '' : 'disabled'}>Trả ${formatVnd(Math.min(s.debt, s.cashVnd))}</button></div>` : ''}`}
-      <h3>Việc phụ đêm nay</h3>${s.quests.map(q => `<div class="line"><div><b>${esc(q.title)}</b><small>${esc(q.desc)}</small></div><span>${q.completed ? 'Đã xong' : `${q.progress}/${q.target}`}</span><span class="cash">${formatVnd(q.rewardVnd)}</span></div>`).join('')}
-      <h3>Thành tích</h3><p class="note">Cấp ${s.level} · đã câu ${s.totalCaught} con · ${Object.keys(s.records).length}/${this.h.species.length} loài · ${s.visitedMaps.length}/${this.h.maps.length} bản đồ</p>
-      <p class="note dim">${esc(this.h.info())}</p>
-      <h3>Hệ thống</h3><div class="row">${this.h.backToTitle ? `<button data-a="title" ${lk ? 'disabled' : ''}>Về màn hình chính</button>` : ''}${this.h.quitApp ? `<button data-a="quit" class="danger">Thoát game</button>` : ''}</div></div></section>`;
+    const lk = this.titleMode ? '' : this.h.locked(), g = s.night;
+    const curMap = this.h.currentMap();
+    const btn = (act: string, val: string, label: string, sub: string, kbd = '', cls = '', dis = false) =>
+      `<button class="nk-btn ${cls}" data-a="${act}" ${val ? `data-v="${val}"` : ''} ${dis ? 'disabled' : ''}><span><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span>${kbd ? `<kbd>${kbd}</kbd>` : ''}</button>`;
+
+    const rail = `<aside class="nk-rail">
+      <div class="nk-brand">
+        <img src="./favicon.png" class="nk-ico" alt="" />
+        <div><span>HỆ THỐNG</span><small>CÂU TRỘM CÁ 3D · v8.5.0</small></div>
+      </div>
+      <div class="nk-list">
+        ${btn('resume', '', this.titleMode ? 'QUAY LẠI SẢNH' : 'TIẾP TỤC CÂU', this.titleMode ? 'Tiếp tục chọn nhân vật & hồ câu' : 'Đóng menu và câu tiếp', 'Esc', 'nk-primary')}
+        ${btn('tab', 'maps', 'BẢN ĐỒ & ĐỔI HỒ', `${s.visitedMaps.length}/${this.h.maps.length} địa điểm đã ghé`, 'M')}
+        ${this.titleMode ? '' : btn('tab', 'shop', 'CỬA HÀNG & MỒI CÂU', `Đang có ${formatVnd(s.cashVnd)}`, 'B')}
+        ${btn('tab', 'people', 'NHÂN VẬT', 'Đổi nhân vật & xem kỹ năng riêng', 'P')}
+        ${this.titleMode ? '' : btn('tab', 'skills', 'NÂNG CẤP & MỨC KHÓ', `Cấp ${s.level} · Nâng cấp bản thân`, 'N')}
+        ${this.titleMode ? '' : btn('tab', 'log', 'SỔ CÁ', `${Object.keys(s.records).length}/${this.h.species.length} loài đã câu`, 'F')}
+        ${btn('tab', 'settings', 'CÀI ĐẶT', 'Đồ hoạ, Toàn màn hình, Âm thanh, Chuột', 'O')}
+        ${btn('tab', 'controls', 'HƯỚNG DẪN ĐIỀU KHIỂN', 'Xem toàn bộ phím tắt câu cá & lẩn trốn', 'H')}
+        <div class="nk-sep"></div>
+        ${!this.titleMode && this.h.backToTitle ? btn('title', '', 'VỀ SẢNH CHÍNH', lk ? lk : 'Chọn lại nhân vật, bản đồ & độ khó', '', 'nk-lobby', !!lk) : ''}
+        ${this.h.quitApp ? btn('askquit', '', '⏻ THOÁT GAME', 'Lưu tự động và thoát về Desktop', '', 'nk-quit') : ''}
+      </div>
+    </aside>`;
+
+    if (this.titleMode) {
+      return `<div class="nk-overlay nk-center">${rail}</div>`;
+    }
+
+    const side = `<section class="nk-side">
+      <div class="nk-card nk-head">
+        <div><span class="nk-kicker">ĐỊA ĐIỂM HIỆN TẠI</span><h2>${esc(curMap.displayNameVI)}</h2><small>${esc(curMap.country)} · Cấp ${s.level} · Đã câu ${s.totalCaught} con</small></div>
+        <div class="nk-purse"><span>TIỀN MẶT</span><b class="cash">${formatVnd(s.cashVnd)}</b></div>
+      </div>
+      <div class="nk-card">
+        <div class="nk-ctitle"><span>NGHỈ TỚI THỜI ĐIỂM</span><small>${lk ? esc(lk) : 'Bình minh & hoàng hôn cá ăn mạnh nhất'}</small></div>
+        <div class="nk-times">${[[5.6, 'Bình minh', '05:36'], [11, 'Trưa', '11:00'], [17.1, 'Hoàng hôn', '17:06'], [21, 'Đêm', '21:00']].map(([v, l, tm]) => `<button data-a="rest" data-v="${v}" ${lk ? 'disabled' : ''}><b>${l}</b><small>${tm}</small></button>`).join('')}</div>
+      </div>
+      ${s.settings.relaxed ? '' : `<div class="nk-card">
+        <div class="nk-ctitle"><span>${g.active ? `CHỈ TIÊU ĐÊM ${g.n}` : 'CHỈ TIÊU ĐÊM TỚI'}</span><b class="cash">${formatVnd(g.delivered)} / ${formatVnd(g.quota)}</b></div>
+        ${s.debt > 0 ? `<div class="nk-debt"><div><b>Đang nợ ${formatVnd(s.debt)}</b><small>${s.heldSlot >= 0 ? 'Trả đủ để chuộc lại bộ cần bị giữ' : `Đã hụt ${s.misses} đêm liền`}</small></div><button data-a="debt" ${s.cashVnd > 0 ? '' : 'disabled'}>Trả ${formatVnd(Math.min(s.debt, s.cashVnd))}</button></div>` : `<small class="nk-note">Hụt 1 đêm cộng 20% vào nợ · 2 đêm bị giữ cần · 3 đêm vào màn phạt.</small>`}
+      </div>`}
+      <div class="nk-card">
+        <div class="nk-ctitle"><span>VIỆC PHỤ ĐÊM NAY</span><small>${s.quests.filter(q => q.completed).length}/${s.quests.length} hoàn thành</small></div>
+        ${s.quests.map(q => `<div class="nk-qrow ${q.completed ? 'done' : ''}"><div><b>${esc(q.title)}</b><small>${esc(q.desc)}</small></div><span>${q.completed ? '✓ Xong' : `${q.progress}/${q.target}`}</span><b class="cash">${formatVnd(q.rewardVnd)}</b></div>`).join('')}
+      </div>
+      <div class="nk-foot">${esc(this.h.info() || 'Đang đo khung hình…')}</div>
+    </section>`;
+
+    return `<div class="nk-overlay"><div class="nk-shell">${rail}${side}</div></div>`;
   }
 
   private maps() {
@@ -185,6 +247,7 @@ export class Menus {
           <label class="range">Âm lượng tổng <output>${Math.round(s.volume * 100)}%</output><input type="range" min="0" max="100" value="${Math.round(s.volume * 100)}" data-set="volume"></label>
           <button data-a="mute" class="chip-btn">${s.volume > 0 ? 'Tắt tiếng' : 'Bật tiếng'}</button>
         </div>
+        <label class="range">Nhạc nền (BGM) <output>${Math.round(s.musicVolume * 100)}%</output><input type="range" min="0" max="100" value="${Math.round(s.musicVolume * 100)}" data-set="musicVolume"></label>
         <label class="range">Độ nhạy chuột <output>${Math.round(s.mouseSens * 100)}%</output><input type="range" min="40" max="200" step="5" value="${Math.round(s.mouseSens * 100)}" data-set="mouseSens"></label>
         ${chk('invertY', 'Đảo trục dọc chuột (Invert Y)')}
       </div>
@@ -202,7 +265,7 @@ export class Menus {
           <button data-a="resetset">Khôi phục mặc định</button>
           ${this.titleMode && this.h.quitApp ? `<button data-a="quit" class="danger">Thoát game</button>` : ''}
         </div>
-        <details class="credits"><summary>Ghi công & bản quyền tài nguyên</summary><p class="note">Hai mươi bốn nhân vật: Microsoft Rocketbox (MIT). Hoạt ảnh: Quaternius (CC0). Đá, gỗ, vật liệu nền: Poly Haven (CC0). Trên Sketchfab, giấy phép CC BY 4.0, đã giảm lưới và nén ảnh: Fishing Supplies Set (FrodoUndead), Blue Fishing Lure (davidg.dev), Coral (rkuhlf), Barramundi fish (Beeapo), Sailfish (Mateus Schwaab), Blue Marlin (An Evil Sonic), Northern Pike (Nullified), mahi mahi (fishdohnfish1019name), Spinning Reel (SiBeRiEIIIkA), Fishing Tackle Box (Sebastian Webster), Viet Boat (jojo_kyduyen), Old Boat (donnichols), Stilt house in DenHung (Wang Sh D), Stylized Lotus Flower (Kigha). Cá lóc: ffish.asia / floraZia.com (CC0). Âm thanh từ Wikimedia Commons, đã cắt và cân âm lượng: ếch đêm (ElemePodcast, CC BY 4.0), chim rừng sáng sớm (DivyaCM, CC BY 4.0), sóng biển (Luftrum, CC BY 3.0), ve (Ngguls, CC0), sóng bờ, suối, tiếng quẫy nước (earthcalling, stephan, gradha, phạm vi công cộng).</p></details>
+        <details class="credits"><summary>Ghi công & bản quyền tài nguyên</summary><p class="note">Hai mươi bốn nhân vật: Microsoft Rocketbox (MIT). Hoạt ảnh: Quaternius (CC0). Đá, gỗ, vật liệu nền: Poly Haven (CC0). Trên Sketchfab, giấy phép CC BY 4.0, đã giảm lưới và nén ảnh: Fishing Supplies Set (FrodoUndead), Blue Fishing Lure (davidg.dev), Coral (rkuhlf), Barramundi fish (Beeapo), Sailfish (Mateus Schwaab), Blue Marlin (An Evil Sonic), Northern Pike (Nullified), mahi mahi (fishdohnfish1019name), Spinning Reel (SiBeRiEIIIkA), Fishing Tackle Box (Sebastian Webster), Viet Boat (jojo_kyduyen), Old Boat (donnichols), Stilt house in DenHung (Wang Sh D), Stylized Lotus Flower (Kigha). Cá lóc: ffish.asia / floraZia.com (CC0). Nhạc nền (CC BY 4.0): "Guzheng City", "Morning", "Midnight Tale", "Hot Pursuit" — Kevin MacLeod (incompetech.com). Âm thanh thiên nhiên từ Wikimedia Commons, đã cắt và cân âm lượng: ếch đêm (ElemePodcast, CC BY 4.0), chim rừng sáng sớm (DivyaCM, CC BY 4.0), sóng biển (Luftrum, CC BY 3.0), ve (Ngguls, CC0), sóng bờ, suối, tiếng quẫy nước (earthcalling, stephan, gradha, phạm vi công cộng).</p></details>
       </div>
     </section>`;
   }
@@ -212,6 +275,7 @@ export class Menus {
     if (!k) return;
     if (k === 'fov') { s.fov = Number(t.value); t.parentElement!.querySelector('output')!.textContent = `${s.fov}°`; }
     else if (k === 'volume') { s.volume = Number(t.value) / 100; t.parentElement!.querySelector('output')!.textContent = `${t.value}%`; }
+    else if (k === 'musicVolume') { s.musicVolume = Number(t.value) / 100; t.parentElement!.querySelector('output')!.textContent = `${t.value}%`; }
     else if (k === 'mouseSens') { s.mouseSens = Number(t.value) / 100; t.parentElement!.querySelector('output')!.textContent = `${t.value}%`; }
     else if (k === 'reflections' || k === 'autoRes' || k === 'holdToReel' || k === 'cameraOnlyLockOn' || k === 'freeRoam' || k === 'relaxed' || k === 'hintsAlways' || k === 'quickKeys' || k === 'miniMap' || k === 'juice' || k === 'invertY') s[k] = t.checked;
     this.h.prog.saveSettings();
@@ -279,7 +343,16 @@ export class Menus {
       case 'title':
         if (!this.h.locked()) this.h.backToTitle?.();
         return;
+      case 'noop':
+        return;
+      case 'askquit':
+        this.confirmQuit = true;
+        break;
+      case 'cancelquit':
+        this.confirmQuit = false;
+        break;
       case 'quit':
+        this.confirmQuit = false;
         this.h.quitApp?.();
         return;
     }

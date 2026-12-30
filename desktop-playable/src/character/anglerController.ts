@@ -540,18 +540,27 @@ export class NarakaAnglerController {
   /** Mũi, giữa và đuôi xuồng có đụng cọc, thuyền khác, bè cá không. */
   private hullHits(x: number, z: number, b: Skiff) { const s = Math.sin(b.ry), c = Math.cos(b.ry); return [1.5, 0, -1.3].some(d => this.world.bumps(x + s * d, z + c * d, -0.45, b)); }
   private startSwim() { this.swimming = true; this.isCrouching = false; this.rollTimer = 0; this.putAway(); this.onSplashIn?.(this.velY < -3 ? 1.4 : 0.6); this.onNoise?.(this.velY < -3 ? 18 : 6); this.velY = 0; this.grounded = true; }
+  /** Đang chạm vỏ va chạm ở vị trí hiện tại thì cho phép trượt ra ngoài miễn không đâm sâu vào lõi vật. */
+  private canSlipOut(nx: number, nz: number, testY: number, curY: number): boolean {
+    const pos = this.root.position;
+    if (!this.world.bumps(nx, nz, testY)) return true;
+    if (this.world.trapped(pos.x, pos.z, curY) || this.world.hitsCore(pos.x, pos.z, curY)) return true;
+    return this.world.bumps(pos.x, pos.z, curY) && !this.world.hitsCore(nx, nz, testY);
+  }
   private swim(dt: number, vel: THREE.Vector3, keys: Set<string>) {
     const pos = this.root.position, b = this.world.walkBounds;
     const go = (x: number, z: number) => {
       const s = this.world.sampleSurfaceWithRocks(x, z);
-      if (this.world.bumps(x, z, s > -0.1 ? s : pos.y + 0.25) && !this.world.trapped(pos.x, pos.z, pos.y + 0.25)) return false;
+      const testY = s > -0.1 ? s : pos.y + 0.25;
+      if (!this.canSlipOut(x, z, testY, pos.y + 0.25)) return false;
       if (s > -0.1) { if (s - pos.y > (this.diving ? 0 : 3.2) || (s > 0.35 && !keys.has('Space'))) return false; this.swimming = this.diving = false; pos.set(x, s, z); if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } return true; }
       pos.x = x; pos.z = z; return true;
     };
     const nx = THREE.MathUtils.clamp(pos.x + vel.x * dt, b.minX, b.maxX), nz = THREE.MathUtils.clamp(pos.z + vel.z * dt, b.minZ, b.maxZ);
     if (!go(nx, nz) && !go(nx, pos.z)) go(pos.x, nz);
     if (!this.swimming) return;
-    const bed = this.world.sampleSurfaceWithRocks(pos.x, pos.z);
+    // Dùng đúng đáy địa hình để quyết định đứng lên, tránh sàn cầu gỗ phía trên mặt nước kéo kẹt người bơi bên dưới.
+    const bed = this.world.sampleTerrainHeight(pos.x, pos.z);
     if (bed > -0.95) { this.swimming = this.diving = false; pos.y = bed; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } return; }
     if (this.diving) { this.breath01 -= dt / (BREATH_SEC * this.fx.breath); if (this.breath01 <= 0) { this.breath01 = 0; this.diving = false; this.onNoise?.(8); this.onSplashIn?.(0.4); } }
     else this.breath01 = Math.min(1, this.breath01 + dt / 5);
@@ -597,18 +606,20 @@ export class NarakaAnglerController {
     const pos = this.root.position;
     this.isClimbing = false;
     const tryStep = (nx: number, nz: number) => {
-      const surf = this.world.footing(nx, nz, pos.y);
+      // Đi/lội bình thường chỉ xét bậc cao tối đa STEP (0.55m), tránh mạn thuyền hoặc sàn cầu gỗ phía trên đầu chặn bước chân.
+      const surf = this.world.footing(nx, nz, pos.y, STEP);
       if (surf < -1.0) { if (this.world.layout.small) return false; pos.x = nx; pos.z = nz; if (pos.y < 0.4 || !this.grounded) { if (pos.y < 0.1) this.startSwim(); } return true; } // quá thắt lưng thì bơi
       const up = surf - pos.y;
-      // Đang kẹt sẵn trong vật (vừa bị đẩy, vừa xuống xuồng) thì cho bước ra
-      if (this.world.bumps(nx, nz, Math.max(pos.y, up <= 2 ? surf : pos.y)) && !this.world.trapped(pos.x, pos.z, pos.y)) return false;
-      if (up <= 0.55) { pos.x = nx; pos.z = nz; return true; }
-      if (up <= 2.0 && (keys.has('Space') || !this.grounded)) {
-        this.isClimbing = true;
-        pos.x = nx; pos.z = nz;
-        pos.y = Math.min(surf, pos.y + (this.fx.trait.vault ? 10 : 5) * dt);
-        this.velY = 0;
-        return true;
+      if (up <= 0.55 && this.canSlipOut(nx, nz, Math.max(pos.y, surf), pos.y)) { pos.x = nx; pos.z = nz; return true; }
+      if (keys.has('Space') || !this.grounded) {
+        const climb = this.world.footing(nx, nz, pos.y, 2.0), cup = climb - pos.y;
+        if (cup > 0.55 && cup <= 2.0 && this.canSlipOut(nx, nz, climb, pos.y)) {
+          this.isClimbing = true;
+          pos.x = nx; pos.z = nz;
+          pos.y = Math.min(climb, pos.y + (this.fx.trait.vault ? 10 : 5) * dt);
+          this.velY = 0;
+          return true;
+        }
       }
       return false;
     };

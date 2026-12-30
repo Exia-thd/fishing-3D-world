@@ -114,6 +114,7 @@ async function bootstrap() {
     sky.density = cfg.quality === 'ultra' ? 1 : cfg.quality === 'high' ? 0.8 : cfg.quality === 'medium' ? 0.45 : 0.22;
     post.setQuality(cfg.quality);
     audio.setVolume(cfg.volume);
+    audio.setMusicVolume(cfg.musicVolume);
     res = 1;
     resize();
     paintTitle();
@@ -371,7 +372,7 @@ async function bootstrap() {
     setTitleVisible(true);
     paintTitle();
   };
-  const quitApp = window.desktopApp ? () => { store.flush(); window.desktopApp!.quit(); } : undefined;
+  const quitApp = () => { store.flush(); if (window.desktopApp) window.desktopApp.quit(); else window.close(); };
   let applyGfxBusy = false;
   const applyGraphics = async () => {
     if (applyGfxBusy) return;
@@ -436,7 +437,8 @@ async function bootstrap() {
     if (title) { onTitleKey(e.code); return; }
     if (hud.panelOpen) { const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code); if (n) hud.pickPanel(Number(n[1]) - 1); return; }
     if (e.code in TAB_KEYS && !shown && !trip.mash) { const t = TAB_KEYS[e.code]; if (menus.tab === t) resume(); else openMenu(t); return; }
-    if (menus.open) { if (e.code === 'Escape') resume(); return; }
+    if (menus.open) { if (e.code === 'Escape') { if (menus.confirmingQuit) menus.cancelQuit(); else resume(); } return; }
+    if (e.code === 'Escape' && !shown && !trip.mash) { openMenu('pause'); return; }
     if (shown) { if (e.code === 'KeyG' || e.code === 'Enter') finishCatch(true); else if (e.code === 'KeyT') finishCatch(false); return; }
     pressed.add(e.code);
     keys.add(e.code);
@@ -595,6 +597,11 @@ async function bootstrap() {
     }
   }
 
+  const unlockOnce = () => audio.unlock();
+  window.addEventListener('pointerdown', unlockOnce, { once: true });
+  window.addEventListener('keydown', unlockOnce, { once: true });
+  if (window.desktopApp) audio.unlock();
+
   const NO_KEYS = new Set<string>();
   function frame(now: number) {
     requestAnimationFrame(frame);
@@ -602,13 +609,22 @@ async function bootstrap() {
     last = now;
     frames++; fpsT += raw;
     if (fpsT >= 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; hud.perf(fps, gpu); tuneResolution(); }
-    if (loading || ride.isOpen) return;
-    const paused = (menus.open && !title) || hud.panelOpen || document.hidden;
+    if (document.hidden) { audio.silence(); audio.updateMusic(dt, 'none', 0); return; }
+    if (ride.isOpen) { audio.updateMusic(dt, 'day', 0.34); return; }
+    if (loading) { audio.updateMusic(dt, title ? 'lobby' : 'day', 0.45); return; }
+    const paused = (menus.open && !title) || hud.panelOpen;
     hud.visible(!title && (!paused || hud.panelOpen));
     // Bị ghì chặt mà bảng chọn đang mở: thời gian dừng, nhưng hai người vẫn thở và vẫn níu nhau chứ không đứng hình.
-    if (paused && angler.grip && !menus.open && !document.hidden) { audio.silence(); look.x = look.y = 0; angler.tick(dt, NO_KEYS, NO_KEYS, look, mouse, 0, eco.sunElevationDeg); guards.tickScuffle(dt, trip.senseOf(), angler.humanoid, angler.grip); draw(); return; }
-    if (paused) { audio.silence(); return; } // Dừng hẳn: cá, bảo vệ, thời gian đều đứng yên, GPU nghỉ
-    if (title && document.hidden) { audio.silence(); return; }
+    if (paused && angler.grip && !menus.open) { audio.silence(); audio.updateMusic(dt, 'chase', 0.55); look.x = look.y = 0; angler.tick(dt, NO_KEYS, NO_KEYS, look, mouse, 0, eco.sunElevationDeg); guards.tickScuffle(dt, trip.senseOf(), angler.humanoid, angler.grip); draw(); return; }
+    if (paused) { audio.silence(); audio.updateMusic(dt, world.atmosphere.night01 > 0.45 ? 'night' : 'day', 0.42); return; } // Dừng hẳn: cá, bảo vệ, thời gian đều đứng yên, GPU nghỉ
+    if (title) {
+      audio.updateMusic(dt, 'lobby', menus.open ? 0.55 : 0.95);
+    } else {
+      const tense = guards.alarmed || (!!physics.fight && fishSys.heroWeightKg >= 10);
+      const mood = tense ? 'chase' : world.atmosphere.night01 > 0.45 ? 'night' : 'day';
+      const duck = guards.nearestGuardDistM < 20 && !guards.alarmed ? 0.42 : 1;
+      audio.updateMusic(dt, mood, duck);
+    }
     step(dt * timeScale(dt));
     draw();
     if (title) return;
@@ -691,6 +707,8 @@ async function bootstrap() {
         <button data-t="settings" title="Mở cài đặt (O)">⚙ Cài đặt<kbd>O</kbd></button>
         <button data-t="fs" title="Toàn màn hình (F11)">${fs ? '🗗 Cửa sổ' : '⛶ Toàn màn hình'}</button>
         <button data-t="mute" title="Bật/tắt âm thanh">${cfg.volume > 0 ? '🔊' : '🔇'}</button>
+        <button data-t="escmenu" title="Menu Hệ thống (Esc)">☰ Hệ thống<kbd>Esc</kbd></button>
+        <button data-t="quit" class="title-quit-top" title="Thoát game">⏻ Thoát</button>
       </div>
       <h1>Câu Trộm Cá</h1>
       <p>Câu trộm, bỏ giỏ, chạy ra lối thoát mới bán được. Có người gác, có drone, và có một món nợ phải trả mỗi đêm.</p>
@@ -714,11 +732,15 @@ async function bootstrap() {
         <button data-t="maps" class="title-sec">Bản đồ</button>
         <button data-t="settings" class="title-sec">Cài đặt</button>
         <button data-t="controls" class="title-sec">Điều khiển</button>
-        ${quitApp ? `<button data-t="quit" class="title-sec quit">Thoát game</button>` : ''}
+        <button data-t="quit" class="title-sec quit">⏻ Thoát game</button>
       </div>`;
   };
   onTitleKey = (code: string) => {
-    if (code === 'Escape' && menus.open) { resume(); return; }
+    if (code === 'Escape') {
+      if (menus.confirmingQuit) { menus.cancelQuit(); return; }
+      if (menus.open) { resume(); return; }
+      openMenu('pause', true); return;
+    }
     if (code === 'KeyM') { if (menus.tab === 'maps') resume(); else openMenu('maps', true); return; }
     if (code === 'KeyO') { if (menus.tab === 'settings') resume(); else openMenu('settings', true); return; }
     if (code === 'KeyH') { if (menus.tab === 'controls') resume(); else openMenu('controls', true); return; }
@@ -740,9 +762,10 @@ async function bootstrap() {
     else if (b.dataset.t === 'settings') openMenu('settings', true);
     else if (b.dataset.t === 'controls') openMenu('controls', true);
     else if (b.dataset.t === 'people') openMenu('people', true);
+    else if (b.dataset.t === 'escmenu') openMenu('pause', true);
     else if (b.dataset.t === 'fs') setFullscreen(!isFullscreen());
     else if (b.dataset.t === 'mute') { cfg.volume = cfg.volume > 0 ? 0 : 0.8; prog.saveSettings(); applySettings(); }
-    else if (b.dataset.t === 'quit') quitApp?.();
+    else if (b.dataset.t === 'quit') { setTitleVisible(false); menus.openQuitConfirm(true); }
     else if (b.id === 'btn-start-play') await startPlay();
   });
   hud.el('menu-root').after(t);

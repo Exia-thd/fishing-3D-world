@@ -232,7 +232,7 @@ export class Hud {
       if (sit) r.push(['W A D', 'Chèo, lái'], ['E', 'Xuống xuồng']);
       else { if (!chase) r.push(['Shift', wet ? 'Chạy, tự thu dây' : 'Giữ: chạy']); r.push(['C', a.isCrouching ? 'Đứng dậy' : 'Cúi, đi êm'], ['R', 'Ném đá nhử']); const who = characterOf(a.activeCharacterId); if (who.active) r.push(['G', who.skill]); if (sack) r.push(['Z', 'Quẳng bao cá']); }
     }
-    return r.map(([k, t]) => `<div><kbd>${k}</kbd>${t}</div>`).join('') + (chase || p.fight ? '' : '<p><kbd>M</kbd>Bản đồ <kbd>B</kbd>Cửa hàng <kbd>P</kbd>Nhân vật</p><p><kbd>N</kbd>Nâng cấp <kbd>F</kbd>Sổ cá <kbd>O</kbd>Cài đặt <kbd>H</kbd>Ẩn bảng</p>');
+    return r.map(([k, t]) => `<div><kbd>${k}</kbd>${t}</div>`).join('') + (chase || p.fight ? '' : '<p><kbd>M</kbd>Bản đồ <kbd>B</kbd>Cửa hàng <kbd>P</kbd>Nhân vật</p><p><kbd>N</kbd>Nâng cấp <kbd>F</kbd>Sổ cá <kbd>O</kbd>Cài đặt <kbd>Esc</kbd>Menu</p>');
   }
 
   private guide(p: FishingPhysicsEngine, fish: TwoTierFishSystem, a: NarakaAnglerController, chase: boolean, sack: number) {

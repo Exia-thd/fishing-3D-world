@@ -215,6 +215,13 @@ export class WorldSceneBuilder {
     for (const o of this.obHash.at(x, z)) if (!o.soft && o.y1 > y + 2 && o.y0 < y + 1.6 && Math.hypot(x - o.x, z - o.z) < o.r) return true;
     return y < 0.3 && this.movers.some(m => Math.hypot(x - m.x, z - m.z) < 1.6);
   }
+  /** Lõi thân người (bán kính nhỏ hơn vỏ va chạm) có đâm sâu vào vật không: dùng để trượt thoát ra khi bị kẹt mép vật mà vẫn không xuyên tường. */
+  public hitsCore(x: number, z: number, y: number): boolean {
+    if (this.grid?.hits(x, z, y, 0.06)) return true;
+    for (const o of this.obHash.at(x, z)) if (!o.soft && o.y1 > y + 2 && o.y0 < y + 1.6 && Math.hypot(x - o.x, z - o.z) < o.r + 0.04) return true;
+    if (y < 0.3) for (const m of this.movers) { const dx = x - m.x, dz = z - m.z; if (dx * dx + dz * dz > 9) continue; const s = Math.sin(m.ry), c = Math.cos(m.ry), u = Math.max(-1.5, Math.min(1.5, dx * s + dz * c)); if (Math.hypot(dx - s * u, dz - c * u) < 0.42) return true; }
+    return false;
+  }
   /** Như `blocked`, thêm xuồng đang đậu. `skip`: chiếc mình đang ngồi. */
   public bumps(x: number, z: number, y: number, skip: object | null = null): boolean {
     if (this.blocked(x, z, y)) return true;

@@ -5,6 +5,7 @@ const { readSave, writeSave } = require('./saveFile.cjs');
 
 app.commandLine.appendSwitch('force_high_performance_gpu');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 // Địa chỉ cố định app://game: trước đây mỗi lần mở dùng một port khác nên trình duyệt coi là trang mới và mất save.
 protocol.registerSchemesAsPrivileged([
@@ -27,6 +28,7 @@ function createWindow() {
   const win = (mainWin = new BrowserWindow({
     width: 1480, height: 900, minWidth: 1024, minHeight: 680, show: false,
     fullscreen: !offscreen,
+    icon: path.join(__dirname, 'icon.png'),
     title: 'Câu Trộm Cá 3D — Abyssal Horizon',
     backgroundColor: '#07131e',
     webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, preload: path.join(__dirname, 'preload.cjs') }
