@@ -69,7 +69,15 @@ async function bootstrap() {
     world, angler, guards, prog, physics, eco, fish: fishSys, scene, mapId: () => current.mapId,
     toast: (m, k, sec) => hud.toast(m, k, sec), panel: p => showPanel(p),
     sound: k => ({ coin: () => audio.playCoin(), grab: () => audio.playGrab(), free: () => audio.playFree(), throw: () => audio.playThrow(), land: () => audio.playSplash(0.5), pick: () => audio.playPick(), tug: () => audio.playTug(), fall: () => audio.playFall(), zap: () => audio.playZap(), hiss: () => audio.playHiss(), voice: () => audio.playVoice(), radio: () => audio.playRadio() })[k](),
-    loadoutChanged: () => applyLoadouts(physics, prog.state), openMap: () => openMenu('maps'), reload: () => void travel(current), regroup: () => void guards.spawnForMap(heatNow(), Math.random(), angler.root.position.clone())
+    loadoutChanged: () => applyLoadouts(physics, prog.state), openMap: () => openMenu('maps'), reload: () => void travel(current), regroup: () => void guards.spawnForMap(heatNow(), Math.random(), angler.root.position.clone()),
+    maps, fishName: id => species.find(q => q.id === id)?.commonNameVI ?? 'Cá lạ', travel: m => void travel(m), engine: rev => audio.updateBike(rev > 0 ? 0.3 : 0, rev),
+    clip: c => new Promise<void>(done => {
+      clearInput(); audio.silence();
+      const foot = c.kind === 'path' || c.kind === 'duct';
+      ride.start({ map: current, anglerName: characterOf(cfg.character).name, timeOfDay: eco.timeOfDay, rain01: eco.rain01, escape: c }, {
+        onSpeed: (s, rev) => (foot ? audio.updateSteps(0.05, s * 5, false) : audio.updateBike(s, c.kind === 'boat' ? rev * 0.45 : rev)), onFinish: () => { audio.updateBike(0, 0); done(); }
+      });
+    })
   });
   fishSys.richAt = (x, z) => { let b = 0, d0 = 1e9; for (const q of world.layout.zones) { const d = Math.hypot(q.x - x, q.z - z); if (d < d0) { d0 = d; b = q.rich; } } return b; };
   applyLoadouts(physics, prog.state);
@@ -192,7 +200,7 @@ async function bootstrap() {
   hud.el('h-card').addEventListener('click', e => { const a = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null; if (a) finishCatch(a.dataset.act === 'keep'); });
 
   prog.onQuestCompleted = q => { audio.playCoin(); hud.toast(`Xong nhiệm vụ "${q.title}", thưởng ${formatVnd(q.rewardVnd)}`, 'good', 6); };
-  prog.onLevelUp = l => hud.toast(`Lên cấp ${l}! Có thể đã mở thêm bản đồ [M], nhân vật [P].`, 'good', 6);
+  prog.onLevelUp = l => hud.toast(`Lên cấp ${l}! ${prog.waitingMaps(maps).length ? 'Mang cá thoát ra được là mở hồ mới.' : 'Xem thêm nhân vật [P], nâng cấp [N].'}`, 'good', 6);
   prog.onUnlock = c => { audio.playCoin(); hud.toast(`Mở khoá ${c.name}, ${c.job.toLowerCase()}! Kỹ năng: ${c.skill}. Bấm [P] để đổi người.`, 'good', 8); };
   eco.onThunder = (d, near) => { audio.playThunder(d, near); if (near > 0.6) angler.shake(0.18); };
   guards.tracks = () => { const n = prints.now(); return prints.trail.map(q => ({ x: q.x, z: q.z, age: n - q.t })); };
@@ -211,7 +219,7 @@ async function bootstrap() {
   const showPanel = (p: Panel) => {
     if (hud.panelOpen) { queue.push(p); return; }
     clearInput(); document.exitPointerLock();
-    slowHud(); // thời gian sắp dừng: tiền và chỉ tiêu sau bảng phải là số mới
+    slowHud(); if (cfg.miniMap) mini.draw(hud.el('h-mini') as HTMLCanvasElement, world, miniMarks()); // thời gian sắp dừng: tiền và chỉ tiêu sau bảng phải là số mới
     hud.panel(p, () => { const n = queue.shift(); if (n) showPanel(n); else setTimeout(() => { if (!hud.panelOpen) lock(); }); });
   };
   const penaltyPanel = () => showPanel({
@@ -422,7 +430,7 @@ async function bootstrap() {
     const was = locked;
     locked = document.pointerLockElement === canvas;
     // Bấm Esc: trình duyệt tự nhả chuột, mở luôn màn hình tạm dừng.
-    if (was && !locked && !menus.open && !hud.panelOpen && !title && !loading) openMenu('pause');
+    if (was && !locked && !menus.open && !hud.panelOpen && !title && !loading && !ride.isOpen) openMenu('pause');
   });
   canvas.addEventListener('click', () => { if (!locked && !loading && !hud.panelOpen) lock(); });
   window.addEventListener('blur', clearInput);
@@ -610,7 +618,7 @@ async function bootstrap() {
     frames++; fpsT += raw;
     if (fpsT >= 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; hud.perf(fps, gpu); tuneResolution(); }
     if (document.hidden) { audio.silence(); audio.updateMusic(dt, 'none', 0); return; }
-    if (ride.isOpen) { audio.updateMusic(dt, 'day', 0.34); return; }
+    if (ride.isOpen) { audio.updateMusic(dt, ride.escape?.hunted ? 'chase' : 'day', ride.escape?.hunted ? 0.7 : 0.34); return; }
     if (loading) { audio.updateMusic(dt, title ? 'lobby' : 'day', 0.45); return; }
     const paused = (menus.open && !title) || hud.panelOpen;
     hud.visible(!title && (!paused || hud.panelOpen));

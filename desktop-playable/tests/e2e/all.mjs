@@ -16,6 +16,7 @@ const run = ([f, ...a]) => new Promise(done => {
 const P = 12, map = i => ['maps.mjs', String(i), String(P)], chase = (...b) => ['chase.mjs', b.join(','), '10'];
 const waves = [
   [['feel.mjs']], [['heist.mjs'], ['skills.mjs']],
+  [['escape.mjs'], ['sell.mjs']],
   [['guards.mjs'], ['catch.mjs'], ['pursuit.mjs']], [['scuffle.mjs'], ['patrol.mjs'], ['reach.mjs']],
   ...[['SEAsiaMekong,AmazonCongo,MangroveEstuary', 'TropicalCoralReef,NorthAmericaTemperate,AlpineMountainStream'], ['EuropeanCarpRiver,NordicFjord,ArcticIceTundra', 'SurfAndRock,OffshorePelagic,UrbanHarbor']].flatMap(l => ['clip.mjs', 'stuck.mjs'].map(f => l.map(b => [f, b]))),
   [['people.mjs']], [['clip.mjs', 'MAP_101,MAP_102,MAP_103'], ['stuck.mjs', 'MAP_101,MAP_102,MAP_103']],

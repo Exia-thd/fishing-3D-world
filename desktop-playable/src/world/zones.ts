@@ -10,7 +10,8 @@ export type HideKind = 'reed' | 'duct' | 'boat' | 'tarp' | 'floor';
 /** Chỗ nấp. `roof`: có mái che nên drone soi nhiệt không thấy, bấm E để chui vào. Bụi lau thì chỉ cần cúi. */
 export interface HideSpot { x: number; z: number; y: number; r: number; kind: HideKind; roof: boolean; ax: number; az: number }
 export type ExitKind = 'moto' | 'path' | 'duct' | 'boat';
-export interface ExitSpot { x: number; z: number; y: number; kind: ExitKind; name: string }
+/** `bike`: chỗ dựng xe thật (điểm đứng của lối thoát có thể bị dời đi vài mét) và hướng đầu xe. */
+export interface ExitSpot { x: number; z: number; y: number; kind: ExitKind; name: string; bike?: { x: number; y: number; z: number; ry: number } }
 export interface StashSpot { x: number; z: number; y: number }
 /** `rich` 0..1: khu càng sâu cá càng to, bảo vệ càng dày. */
 export interface Zone { name: string; x: number; z: number; rich: number }
@@ -147,7 +148,7 @@ export function buildZones(h: ZoneHost): Layout {
     else if (kind === 'path') { bienDuong(k); h.finish(k, p.x, y, p.z, w); }
     else if (kind === 'duct') { mieng(k); h.finish(k, p.x, y - 0.1, p.z, w); h.wall(p.x - Math.sin(w) * 0.3, p.z - Math.cos(w) * 0.3, 3.4, 0.6, w, y - 1, y + 2.2); }
     else { let d = 2; while (d < 14 && h.ground(p.x + Math.sin(w) * d, p.z + Math.cos(w) * d) > -0.45) d++; xuongBaLa(k, 0x4a5a4a); k.cyl('plain', 0.2, 0.12, 0.62, [0, 0.62, -1.3], 0x3f4a56); k.sphere('plain', 0.12, [0, 1.06, -1.3], 0xc89a78); k.cyl('thatch', 0.28, 0.02, 0.16, [0, 1.2, -1.3], 0xd8c090); k.sphere('glow', 0.07, [0.1, 0.75, 1.9], 0xffc060); h.finish(k, p.x + Math.sin(w) * (d + 1.2), 0.04, p.z + Math.cos(w) * (d + 1.2), w + 1.3, 0.6); }
-    exits.push({ x: p.x, z: p.z, y, kind, name: EXIT_VI[kind] }); take(p.x, p.z, 2.6);
+    exits.push({ x: p.x, z: p.z, y, kind, name: EXIT_VI[kind], ...(kind === 'moto' ? { bike: { x: p.x, y, z: p.z, ry: w + Math.PI + 0.5 } } : {}) }); take(p.x, p.z, 2.6);
   };
   const R = Math.min(1, (E.maxX - E.minX) / 500), ring = (a: number, b: number) => (p: P2) => { const d = dist(p, S); return d > a * R + 12 && d < b * R + 40; };
   const inner = (kind: ExitKind, a: number, b: number, s0: number, s1: number) => { const near = ring(a, b); exit(kind, choose((p, k) => near(p) && sea[k] >= s0 && sea[k] <= s1, exits, 160, 2) ?? choose((p, k) => dist(p, S) > 28 && sea[k] >= 1, exits, 200, 1.4)); };

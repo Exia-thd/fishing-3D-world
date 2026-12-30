@@ -75,6 +75,8 @@ export class NarakaAnglerController {
   public exhausted = false;
   public hidden: HideSpot | null = null;
   public skiff: Skiff | null = null;
+  /** Đang ngồi trên xe máy ở lối thoát, chờ nổ máy; `back` là chỗ đứng trước khi leo lên. */
+  public bike: { x: number; y: number; z: number; ry: number; back: THREE.Vector3 } | null = null;
   /** Số ký cá đang vác, càng nặng càng chậm. */
   public carryKg = 0;
   /** Tác dụng của các món nâng cấp đã mua. */
@@ -191,7 +193,7 @@ export class NarakaAnglerController {
     this.pivot.copy(this.root.position).add(new THREE.Vector3(0, 1.55, 0));
   }
 
-  private leaveAll() { const ro = this.skiff?.obj.getObjectByName('restOar'); if (ro) ro.visible = true; this.skiffOar.visible = false; this.grip = null; this.swimming = this.diving = this.exhausted = this.frozen = this.hush = false; this.hidden = null; this.skiff = null; this.breath01 = 1; this.boostT = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.setBody(true); }
+  private leaveAll() { const ro = this.skiff?.obj.getObjectByName('restOar'); if (ro) ro.visible = true; this.skiffOar.visible = false; this.grip = null; this.swimming = this.diving = this.exhausted = this.frozen = this.hush = false; this.hidden = null; this.skiff = null; this.bike = null; this.breath01 = 1; this.boostT = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.setBody(true); }
   private setBody(on: boolean) { if (this.human) this.human.root.visible = on; }
   private putAway() { if (this.physics.phase !== 'Idle') this.physics.resetToIdle(); if (!this.rodStashed) { this.rodStashed = true; this.stashedBySwim = true; } }
 
@@ -200,6 +202,29 @@ export class NarakaAnglerController {
     const h = this.hidden; if (!h) return;
     this.hidden = null; this.hush = false; this.setBody(true); this.root.position.set(h.ax, this.world.sampleSurfaceWithRocks(h.ax, h.az), h.az);
     if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; }
+  }
+  public mountBike(b: { x: number; y: number; z: number; ry: number }) {
+    if (this.bike) return;
+    this.putAway(); this.isCrouching = false; this.rollTimer = 0; this.velY = 0; this.velocity = { x: 0, z: 0 };
+    this.bike = { ...b, back: this.root.position.clone() };
+  }
+  /** Xuống xe, đứng lại đúng chỗ trước khi leo lên. */
+  public leaveBike() {
+    const b = this.bike; if (!b) return;
+    this.bike = null; this.root.position.copy(b.back);
+    if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; }
+  }
+  private tickBike(dt: number, look: { x: number; y: number }, mouse: MouseState) {
+    const b = this.bike!, p = this.root.position, k = 1 - Math.exp(-13 * dt), s = Math.sin(b.ry), c = Math.cos(b.ry), shiver = Math.sin(this.clock * 70) * 0.004;
+    p.x += (b.x - s * 0.3 - p.x) * k; p.z += (b.z - c * 0.3 - p.z) * k; p.y += (b.y + 0.44 + shiver - p.y) * k;
+    this.velocity = { x: 0, z: 0 }; this.root.rotation.y = this.lerpAngle(this.root.rotation.y, b.ry, k);
+    this.animate(dt, 0); this.updateRod(dt, mouse);
+    const h = this.human;
+    if (h) { // hai tay nắm ghi đông
+      const side = new THREE.Vector3(c, 0, -s), bar = new THREE.Vector3(b.x + s * 0.34, b.y + 1.06, b.z + c * 0.34);
+      for (const [q, m] of [['L', 1], ['R', -1]] as const) h.gripRod(q, bar.clone().addScaledVector(side, 0.26 * m), side.clone().multiplyScalar(-m), new THREE.Vector3(0, -1, 0).addScaledVector(side, 0.7 * m), 1);
+    }
+    this.tickCamera(dt, look, false);
   }
   public enterSkiff(b: Skiff) {
     this.skiff = b; this.swimming = this.diving = false; this.isCrouching = false; this.velY = 0;
@@ -403,6 +428,7 @@ export class NarakaAnglerController {
     if (this.frozen && this.grip) { this.tickGrip(dt, look, mouse); return; }
     if (this.frozen) { this.velocity = { x: 0, z: 0 }; this.animate(dt, 0); this.updateRod(dt, mouse); this.tickCamera(dt, look, false); return; }
     if (this.hidden) { this.tickHidden(dt, keys, look); this.updateRod(dt, mouse); return; }
+    if (this.bike) { this.tickBike(dt, look, mouse); return; }
     if (this.skiff) { this.tickSkiff(dt, keys, pressed, look, mouse, sunElevDeg); return; }
     this.boostT = Math.max(0, this.boostT - dt); if (this.boostT <= 0) this.boostK = 1.1;
     const phase0 = this.physics.phase;
@@ -667,7 +693,7 @@ export class NarakaAnglerController {
     const h = this.human;
     if (!h) return;
     const flat = this.swimming && speed > 0.3 ? 1 : 0; // bơi thì duỗi người nằm sấp trên mặt nước
-    const seated = this.skiff ? 1 : 0;
+    const seated = this.skiff || this.bike ? 1 : 0;
     h.root.rotation.x = damp(h.root.rotation.x, flat * 1.32, 6, dt);
     h.root.position.y = damp(h.root.position.y, seated ? -0.46 : flat * 1.12, seated ? 12 : 6, dt);
     h.root.position.z = damp(h.root.position.z, seated ? -0.04 : -flat * 0.9, seated ? 12 : 6, dt);
@@ -993,6 +1019,7 @@ export class NarakaAnglerController {
     }
     if (this.grip) { boom = this.grip.phase === 'free' ? 4 : 2.9; shoulder = 0; height = this.grip.phase === 'held' ? 1.05 : 1.2; fov -= 10; }
     else if (this.hidden) { boom = 4.4; shoulder = 0.3; height = 1.9; } else if (this.swimming) { boom = 4; height = 2.1; } else if (this.skiff) { boom = Math.max(boom, 4.3); height = Math.max(1.15, height - 0.18); }
+    if (this.bike) { boom = 4.4; shoulder = 1.25; height = 1.05; }
     this.boom = damp(this.boom, boom, 6.5, dt);
     this.fov = damp(this.fov, fov, 6.5, dt);
 

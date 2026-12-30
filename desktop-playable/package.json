@@ -1,6 +1,6 @@
 {
   "name": "abyssal-horizon-3d",
-  "version": "8.5.0",
+  "version": "8.6.0",
   "description": "Câu Trộm Cá 3D: game câu cá lén lút trên 100 thuỷ vực, Three.js + Electron",
   "main": "electron/main.cjs",
   "scripts": {

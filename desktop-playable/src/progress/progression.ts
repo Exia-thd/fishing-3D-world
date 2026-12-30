@@ -209,8 +209,20 @@ export class Progression {
     this.store.touch();
   }
   public canVisit(map: MapManifestRecord, all: MapManifestRecord[]) {
-    return this.state.settings.freeRoam || this.state.visitedMaps.includes(map.mapId) || this.state.level >= requiredLevel(map, all);
+    return this.state.settings.freeRoam || this.state.visitedMaps.includes(map.mapId) || this.state.openedMaps.includes(map.mapId) || this.state.mapLevel >= requiredLevel(map, all);
   }
+  /** Đủ cấp nhưng còn chờ: mỗi chuyến mang cá ra được mới mở thêm. Hồ cần cấp thấp đứng trước. */
+  public waitingMaps(all: MapManifestRecord[]) { return all.filter(m => !this.canVisit(m, all) && requiredLevel(m, all) <= this.state.level).sort((a, b) => requiredLevel(a, all) - requiredLevel(b, all)); }
+  /** Mở `n` hồ đang chờ và trả về danh sách; hồ thứ hai ưu tiên vùng khác cho đỡ trùng cảnh. */
+  public openMaps(all: MapManifestRecord[], n: number) {
+    const wait = this.waitingMaps(all), out: MapManifestRecord[] = [];
+    while (out.length < n && wait.length) { const i = Math.max(0, wait.findIndex(m => out.every(o => o.biomeId !== m.biomeId))); out.push(...wait.splice(i, 1)); }
+    this.state.openedMaps.push(...out.map(m => m.mapId)); this.store.touch(); return out;
+  }
+  /** Cấp gần nhất sẽ có thêm hồ, 0 nếu đã mở hết. */
+  public nextMapLevel(all: MapManifestRecord[]) { const l = all.map(m => requiredLevel(m, all)).filter(r => r > this.state.level); return l.length ? Math.min(...l) : 0; }
+  /** Tổng kinh nghiệm từ đầu tới giờ, để tính một chuyến được bao nhiêu. */
+  public get totalXp() { const s = this.state; return 100 * s.level * (s.level - 1) + s.xp; }
 
   public buyUpgrade(slot: number, kind: UpgradeKind): boolean {
     const t = this.state.upgrades[kind][slot];

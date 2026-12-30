@@ -1,4 +1,5 @@
 import { BIOME_PROFILES, MapManifestRecord } from '../data/dataLoader';
+import type { Getaway } from './rideScene';
 import type { RideIn, RideOut } from './rideWorker';
 
 export interface RideSceneInfo {
@@ -6,7 +7,10 @@ export interface RideSceneInfo {
   anglerName: string;
   timeOfDay: number;
   rain01: number;
+  /** Có thì là đoạn tẩu thoát chứ không phải chạy tới hồ. */
+  escape?: Getaway;
 }
+const AWAY = { moto: 'Rồ ga vọt ra lộ', path: 'Băng đường mòn ra lộ', duct: 'Chui cống ra ngoài', boat: 'Lên thuyền người quen ra giữa hồ' };
 
 /**
  * Cảnh cắt điện ảnh cỡi xe máy chạy ven đường tới hồ câu trong lúc nạp bản đồ.
@@ -27,6 +31,8 @@ export class RideCutscene {
   private skipBtn: HTMLButtonElement;
 
   private active = false;
+  /** Đang chiếu đoạn tẩu thoát, null là đang chạy tới hồ. */
+  public escape: Getaway | null = null;
   private loadPct = 0;
   private loadDone = false;
   private onSpeed?: (speed01: number, rev: number) => void;
@@ -53,7 +59,7 @@ export class RideCutscene {
     this.canvas = this.wrap.querySelector('#ride-canvas') as HTMLCanvasElement;
     this.worker = new Worker(new URL('./rideWorker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = e => this.hear(e.data as RideOut);
-    this.worker.onerror = e => { console.error('Cảnh chạy xe hỏng', e.message); this.broken = true; if (this.loadDone) this.closeNow(); };
+    this.worker.onerror = e => { console.error('Cảnh chạy xe hỏng', e.message); this.broken = true; if (this.active && this.loadDone) this.closeNow(); };
     const off = this.canvas.transferControlToOffscreen();
     this.worker.postMessage({ t: 'canvas', canvas: off } satisfies RideIn, [off]);
     this.titleEl = this.wrap.querySelector('#ride-title')!;
@@ -71,7 +77,12 @@ export class RideCutscene {
   private hear(m: RideOut) {
     if (!this.active) return;
     if (m.t === 'done') { this.gaps = m.gaps; this.closeNow(); return; }
-    this.distEl.textContent = m.remKm < 0.05 ? 'Đã tới bờ hồ!' : `${m.remKm.toFixed(1).replace('.', ',')} km tới bờ hồ`;
+    if (this.escape) {
+      const e = this.escape, gap = Math.round(m.gapM ?? 0), u = m.done01 ?? 0;
+      this.distEl.textContent = u > 0.72 ? 'Thoát rồi!' : e.hunted ? `Bỏ xa họ ${gap} m` : 'Không ai hay biết';
+      this.statusEl.textContent = u > 0.72 ? (e.fish ? `Mang ra trót lọt ${e.fish} con cá` : 'Về tới chỗ an toàn') : e.hunted ? 'Họ đang đuổi theo…' : 'Lặng lẽ rời bờ hồ…';
+      this.barEl.style.width = `${(u * 100).toFixed(0)}%`;
+    } else this.distEl.textContent = m.remKm < 0.05 ? 'Đã tới bờ hồ!' : `${m.remKm.toFixed(1).replace('.', ',')} km tới bờ hồ`;
     this.onSpeed?.(m.speed01, m.rev);
   }
 
@@ -82,6 +93,7 @@ export class RideCutscene {
     this.loadPct = 8;
     this.loadDone = false;
     this.gaps = [];
+    this.escape = info.escape ?? null;
 
     const salt = info.map.salinityPPT > 15 ? 'nước mặn' : info.map.salinityPPT > 2 ? 'nước lợ' : 'nước ngọt';
     this.titleEl.textContent = info.map.displayNameVI;
@@ -89,16 +101,22 @@ export class RideCutscene {
     this.statusEl.textContent = 'Đang nạp bản đồ & địa hình…';
     this.barEl.style.width = '8%';
     this.skipBtn.classList.add('hide');
+    if (info.escape) {
+      this.loadDone = true; this.skipBtn.classList.remove('hide'); this.barEl.style.width = '0%';
+      this.titleEl.textContent = 'Tẩu thoát!'; this.subEl.textContent = `${AWAY[info.escape.kind]} · ${info.map.displayNameVI}`;
+      this.distEl.textContent = info.escape.hunted ? 'Đang bị đuổi' : 'Không ai hay biết'; this.statusEl.textContent = '';
+    }
 
     this.wrap.classList.add('on');
     this.wrap.classList.remove('fade');
     this.send('start', info);
+    if (info.escape && this.broken) this.closeNow();
   }
 
   /** Vẽ nháp vài khung khi còn ở màn hình chọn nhân vật: lần vẽ đầu card đồ hoạ mất gần nửa giây chuẩn bị. */
   public warm(info: RideSceneInfo) { if (!this.active) this.send('warm', info); }
   private send(t: 'start' | 'warm', info: RideSceneInfo) {
-    this.tell({ t, info: { map: info.map, biome: BIOME_PROFILES[info.map.biomeId] ?? BIOME_PROFILES.SEAsiaMekong, timeOfDay: info.timeOfDay, rain01: info.rain01 }, ...this.size() });
+    this.tell({ t, info: { map: info.map, biome: BIOME_PROFILES[info.map.biomeId] ?? BIOME_PROFILES.SEAsiaMekong, timeOfDay: info.timeOfDay, rain01: info.rain01, escape: info.escape }, ...this.size() });
   }
 
   public progress(msg: string, pct: number) {

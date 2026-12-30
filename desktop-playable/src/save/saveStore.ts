@@ -25,6 +25,9 @@ export interface SaveData {
   cashVnd: number;
   xp: number;
   level: number;
+  /** Hồ cần tới cấp này thì mở sẵn (người mới: cấp 1; bản lưu cũ: cấp lúc nâng bản). Hồ khác mở dần trong `openedMaps`. */
+  mapLevel: number;
+  openedMaps: string[];
   totalCaught: number;
   visitedMaps: string[];
   questDay: string;
@@ -65,7 +68,7 @@ const OLD_KEY = 'abyssal_horizon_poaching_save_v1';
 
 export function freshSave(): SaveData {
   return {
-    version: 2, cashVnd: 1500000, xp: 0, level: 1, totalCaught: 0, visitedMaps: ['MAP_001'], questDay: '', quests: [],
+    version: 2, cashVnd: 1500000, xp: 0, level: 1, mapLevel: 1, openedMaps: [], totalCaught: 0, visitedMaps: ['MAP_001'], questDay: '', quests: [],
     records: {}, basket: [], upgrades: { rod: [0, 0, 0, 0], reel: [0, 0, 0, 0], line: [0, 0, 0, 0] },
     perks: {}, unlocked: [], stats: {}, ownedLures: [], slotLure: ['', '', '', ''], lastMapId: 'MAP_001', coach: {}, lossStreak: 0,
     clock: 16.5, night: { n: 0, active: false, delivered: 0, quota: 800000, begged: false }, debt: 0, misses: 0, heldSlot: -1, penalty: '', heat: {}, stash: {}, hunted: '',
@@ -89,6 +92,8 @@ export function parseSave(raw: string | null): SaveData {
     cashVnd: Math.max(0, num(p.cashVnd, base.cashVnd)),
     xp: Math.max(0, num(p.xp, 0)),
     level: Math.max(1, Math.floor(num(p.level, 1))),
+    mapLevel: Math.max(1, Math.floor(num(p.mapLevel, num(p.level, 1)))), // bản lưu cũ: hồ nào đã mở thì vẫn mở
+    openedMaps: Array.isArray(p.openedMaps) ? p.openedMaps.filter(x => typeof x === 'string') : [],
     totalCaught: Math.max(0, num(p.totalCaught, 0)),
     visitedMaps: Array.isArray(p.visitedMaps) && p.visitedMaps.length ? p.visitedMaps.filter(x => typeof x === 'string') : base.visitedMaps,
     questDay: p.version === 2 && typeof p.questDay === 'string' ? p.questDay : '',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import bundle from '../../Assets/Resources/Data/fish_species_250.json';
-import type { SpeciesRecord } from '../src/data/dataLoader';
+import type { MapManifestRecord, SpeciesRecord } from '../src/data/dataLoader';
 import { freshSave, parseSave, SaveStore } from '../src/save/saveStore';
 import { buildLoadouts, LURE_SHOP } from '../src/progress/catalog';
 import { isNight, Progression, questsFor, quotaFor } from '../src/progress/progression';
@@ -133,4 +133,15 @@ describe('tiến trình', () => {
     const have = new Set([...LURE_SHOP.map(l => l.spec.lureType), 'HollowBodyFrog', 'LippedCrankbait', 'GroundbaitFeeder', 'Popper']);
     expect([...new Set(species.flatMap(s => s.preferredLures))].filter(l => !have.has(l))).toEqual([]);
   });
+});
+
+describe('mở hồ mới', () => {
+  const maps = ['a', 'b', 'c', 'd', 'e', 'f'].map(mapId => ({ mapId, biomeId: 'SEAsiaMekong' })) as unknown as MapManifestRecord[];
+  it('lên cấp thì chờ, thoát êm rồi hồ mới mở', () => {
+    const p = new Progression(store()), can = () => maps.filter(m => p.canVisit(m, maps)).length, n0 = can(); p.state.level = 3;
+    expect(can()).toBe(n0); const wait = p.waitingMaps(maps).length; expect(wait).toBeGreaterThan(0);
+    expect(p.openMaps(maps, 0)).toEqual([]); expect(p.openMaps(maps, 1).length).toBe(1); expect(can()).toBe(n0 + 1);
+    expect(p.openMaps(maps, 2).length).toBe(2); expect(p.waitingMaps(maps).length).toBe(wait - 3); p.openMaps(maps, 99); expect(can()).toBe(n0 + wait); expect(p.openMaps(maps, 2)).toEqual([]);
+  });
+  it('bản lưu cũ giữ nguyên hồ đã mở', () => { expect(parseSave(JSON.stringify({ version: 2, level: 7 })).mapLevel).toBe(7); expect(parseSave(JSON.stringify({ version: 2, level: 7, mapLevel: 5 })).mapLevel).toBe(5); });
 });

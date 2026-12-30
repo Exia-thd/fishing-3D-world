@@ -1,8 +1,12 @@
 import type { BiomeVisualProfile, MapManifestRecord } from '../data/dataLoader';
 
 /** Phần vẽ của cảnh chạy xe. Không đụng tới trang web để chạy được trong luồng riêng (rideWorker.ts). */
-export interface RideDrawInfo { map: MapManifestRecord; biome: BiomeVisualProfile; timeOfDay: number; rain01: number }
-export interface RideState { speed01: number; rev: number; remKm: number; done: boolean }
+export interface RideDrawInfo { map: MapManifestRecord; biome: BiomeVisualProfile; timeOfDay: number; rain01: number; escape?: Getaway }
+/** Đoạn tẩu thoát: đi bằng gì, có ai đuổi theo không, mang ra mấy con cá. */
+export interface Getaway { kind: 'moto' | 'path' | 'duct' | 'boat'; hunted: boolean; fish: number }
+export const ESCAPE_SEC = 5.4;
+/** `gapM`: đã bỏ xa người đuổi bao nhiêu mét, `done01`: đoạn tẩu thoát chiếu được tới đâu. */
+export interface RideState { speed01: number; rev: number; remKm: number; done: boolean; gapM?: number; done01?: number }
 
 interface DustPuff { x: number; y: number; vx: number; vy: number; r: number; a: number; dark: boolean }
 interface PropTree { x: number; h: number; w: number; kind: number; seed: number }
@@ -41,6 +45,7 @@ export class RideScene {
 
   public step(dt: number): RideState {
     this.elapsed += dt;
+    if (this.info.escape) return this.stepEscape(dt, this.info.escape);
 
     // Thời lượng tối thiểu 2.6 giây để clip chạy xe mượt mà, sau đó khi đã nạp xong sẽ giảm ga dừng tới bờ trong 0.9 giây.
     if (this.loadDone && this.elapsed >= 2.55 && !this.finishing) {
@@ -78,6 +83,99 @@ export class RideScene {
 
     this.draw(dt);
     return { speed01: this.speed01, rev, remKm, done: false };
+  }
+
+  /** Rồ ga vọt đi, người đuổi tụt lại dần, cuối cùng phóng khuất khỏi khung hình. */
+  private stepEscape(dt: number, e: Getaway): RideState {
+    const t = this.elapsed, on = Math.min(1, t / 1.3), foot = e.kind === 'path' || e.kind === 'duct';
+    this.speed01 = 0.3 + 0.7 * (1 - Math.pow(1 - on, 2));
+    const px = (foot ? 330 : e.kind === 'boat' ? 380 : 620) * this.speed01;
+    this.distScroll += px * dt; this.wheelAngle += (px * dt) / 28;
+    if (t >= ESCAPE_SEC) return { speed01: 0, rev: 0, remKm: 0, done: true, gapM: this.gapPx() / 7, done01: 1 };
+    this.draw(dt);
+    const rev = t < 0.6 ? 0.4 + t : t < 1.4 ? 0.5 + (t - 0.6) * 0.6 : t < 2.6 ? 0.55 + (t - 1.4) * 0.3 : 0.86;
+    return { speed01: this.speed01, rev, remKm: 0, done: false, gapM: this.gapPx() / 7, done01: t / ESCAPE_SEC };
+  }
+  private gapPx() { return 135 + 30 * this.elapsed * this.elapsed; }
+
+  /** Cảnh thoát thân bằng xe máy, thuyền hoặc chạy bộ. `lake`: mép trên và mép dưới mặt hồ. */
+  private drawEscape(g: OffscreenCanvasRenderingContext2D, e: Getaway, W: number, s: number, roadTopY: number, roadBotY: number, horY: number, night: number, golden: number, dt: number) {
+    const t = this.elapsed, out = Math.max(0, (t - (ESCAPE_SEC - 1.25)) / 1.25), boat = e.kind === 'boat', foot = e.kind === 'path' || e.kind === 'duct';
+    const x = W * (0.42 + Math.sin(t * 0.9) * 0.012) + out * out * W * 0.85, roadY = roadTopY + (roadBotY - roadTopY) * 0.5;
+    if (foot && this.distScroll < 900) this.drawDoor(g, e.kind, W * 0.3 - this.distScroll * s, roadY + 16 * s, s * 1.18, night);
+    if (e.hunted) for (const [k, d, sp] of [[0, 0, 13], [1, 95, 12.2]] as const) {
+      // Thuyền ra giữa hồ thì họ chỉ chạy dọc bờ mà rọi đèn theo
+      const gx = x - out * out * W * 0.85 - (this.gapPx() + d) * s, tired = Math.min(1, Math.max(0, (t - 2.2) / 1.4));
+      if (gx < -160 * s) continue;
+      this.drawRunner(g, gx, roadY + (18 + k * 8) * s, s * 1.12, t * sp * (1 - tired * 0.35) + k * 1.7, '#365468', { torch: boat ? -0.32 : -0.03, night });
+      if (k === 0 && t > 0.35 && t < 2.1) {
+        g.font = `700 ${Math.round(21 * s)}px "Segoe UI", sans-serif`; g.textAlign = 'center'; const w = g.measureText('Đứng lại!').width + 22 * s, by = roadY - 122 * s;
+        g.fillStyle = 'rgba(12,18,20,0.82)'; g.beginPath(); g.roundRect(gx - w / 2, by - 22 * s, w, 32 * s, 7 * s); g.fill(); g.fillStyle = '#ffd9c8'; g.fillText('Đứng lại!', gx, by + 1 * s);
+      }
+    }
+    if (boat) this.drawBoat(g, x, horY + (roadTopY - horY) * 0.62 + Math.sin(t * 3.1) * 2.5 * s, s * 0.98, e.fish > 0, night);
+    else if (foot) this.drawRunner(g, x, roadY + 16 * s, s * 1.22, t * 13.5, '#5a4a39', { sack: e.fish > 0, hat: true, night });
+    else {
+      const bounce = Math.sin(t * 21) * 2.4 * s + Math.sin(t * 7) * 1.1 * s, wheelie = Math.max(0, 1 - Math.abs(t - 0.75) / 0.5) * 0.16;
+      this.drawMotorbikeAndRider(g, x, roadY + bounce, s * 1.18, night, golden, dt, wheelie, e.fish > 0);
+    }
+  }
+  /** Miệng cống hoặc biển đường mòn vừa chui ra, trôi dần về phía sau. */
+  private drawDoor(g: OffscreenCanvasRenderingContext2D, kind: Getaway['kind'], x: number, y: number, s: number, night: number) {
+    const lit = (c: [number, number, number]) => rgba(mixRgb(c, [16, 20, 24], 0.35 + night * 0.4));
+    if (kind === 'duct') {
+      g.fillStyle = lit([150, 146, 136]); g.fillRect(x - 100 * s, y - 128 * s, 130 * s, 132 * s); g.fillStyle = lit([176, 172, 160]); g.fillRect(x - 106 * s, y - 136 * s, 142 * s, 10 * s);
+      g.fillStyle = '#050708'; g.beginPath(); g.arc(x - 34 * s, y - 52 * s, 50 * s, 0, Math.PI * 2); g.fill(); g.strokeStyle = lit([190, 186, 174]); g.lineWidth = 7 * s; g.stroke();
+    } else {
+      g.strokeStyle = lit([132, 110, 82]); g.lineWidth = 8 * s; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - 120 * s); g.stroke();
+      g.fillStyle = lit([198, 174, 128]); g.fillRect(x - 44 * s, y - 122 * s, 104 * s, 28 * s); g.fillStyle = '#2a2018'; g.font = `700 ${Math.round(15 * s)}px "Segoe UI", sans-serif`; g.textAlign = 'center'; g.fillText('RA LỘ →', x + 8 * s, y - 103 * s);
+    }
+  }
+  /** Người chạy nhìn ngang. `y` là mặt đất dưới chân. */
+  private drawRunner(g: OffscreenCanvasRenderingContext2D, x: number, y: number, s: number, ph: number, cloth: string, o: { torch?: number; sack?: boolean; hat?: boolean; night: number }) {
+    const up = Math.abs(Math.cos(ph)) * 7 * s, hipX = x, hipY = y - 50 * s - up, shX = x + 15 * s, shY = hipY - 38 * s;
+    g.fillStyle = 'rgba(0,0,0,0.42)'; g.beginPath(); g.ellipse(x, y + 3 * s, 32 * s, 5 * s, 0, 0, Math.PI * 2); g.fill();
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    const limb = (ax: number, ay: number, a: number, l1: number, bend: number, l2: number, w: number, col: string) => {
+      const kx = ax + Math.sin(a) * l1 * s, ky = ay + Math.cos(a) * l1 * s, fx = kx + Math.sin(a + bend) * l2 * s, fy = ky + Math.cos(a + bend) * l2 * s;
+      g.strokeStyle = col; g.lineWidth = w * s; g.beginPath(); g.moveTo(ax, ay); g.lineTo(kx, ky); g.lineTo(fx, fy); g.stroke(); return [fx, fy] as const;
+    };
+    const leg = (p: number, col: string) => { const a = Math.sin(p) * 0.95 + 0.12; const [fx, fy] = limb(hipX, hipY, a, 27, -0.25 - Math.max(0, Math.cos(p)) * 1.35, 27, 10, col); g.beginPath(); g.moveTo(fx, fy); g.lineTo(fx + 9 * s, fy + 1 * s); g.lineWidth = 7 * s; g.stroke(); };
+    leg(ph + Math.PI, '#28333a');
+    if (!o.sack) limb(shX, shY, Math.sin(ph) * 0.9, 20, 1.3, 18, 7.5, '#28333a');
+    leg(ph, '#34424b');
+    g.strokeStyle = cloth; g.lineWidth = 19 * s; g.beginPath(); g.moveTo(hipX, hipY - 2 * s); g.lineTo(shX - 1 * s, shY + 5 * s); g.stroke();
+    if (o.sack) { g.fillStyle = rgba(mixRgb([176, 160, 120], [34, 38, 44], o.night * 0.6)); g.beginPath(); g.ellipse(shX - 26 * s, shY + 10 * s + up * 0.4, 25 * s, 18 * s, 0.6, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#6f6448'; g.lineWidth = 3 * s; g.beginPath(); g.moveTo(shX - 6 * s, shY - 2 * s); g.lineTo(shX + 8 * s, shY + 4 * s); g.stroke(); }
+    const hx = shX + 7 * s, hy = shY - 17 * s;
+    g.fillStyle = '#8a6a52'; g.beginPath(); g.arc(hx, hy, 9.5 * s, 0, Math.PI * 2); g.fill();
+    if (o.hat) { g.fillStyle = '#c2ab74'; g.beginPath(); g.moveTo(hx - 20 * s, hy - 2 * s); g.lineTo(hx + 1 * s, hy - 19 * s); g.lineTo(hx + 21 * s, hy - 1 * s); g.closePath(); g.fill(); }
+    else { g.fillStyle = '#26404f'; g.beginPath(); g.arc(hx, hy - 1.5 * s, 10.5 * s, Math.PI, 0); g.fill(); g.fillRect(hx, hy - 3 * s, 17 * s, 3.5 * s); }
+    if (o.torch === undefined) { limb(shX, shY, o.sack ? 0.9 : -Math.sin(ph) * 0.9, 18, 1.5, 16, 7.5, cloth); return; }
+    const [tx, ty] = limb(shX, shY, 1.15, 20, 0.45, 18, 7.5, cloth), a = o.torch + Math.sin(ph * 0.5) * 0.05, L = 330 * s, k = 0.2 + o.night * 0.4;
+    const b = g.createRadialGradient(tx, ty, 4 * s, tx, ty, L); b.addColorStop(0, `rgba(255,244,205,${k.toFixed(2)})`); b.addColorStop(1, 'rgba(255,240,190,0)');
+    g.fillStyle = b; g.beginPath(); g.moveTo(tx, ty); g.lineTo(tx + Math.cos(a - 0.15) * L, ty + Math.sin(a - 0.15) * L); g.lineTo(tx + Math.cos(a + 0.15) * L, ty + Math.sin(a + 0.15) * L); g.closePath(); g.fill();
+    g.fillStyle = '#fff6d6'; g.beginPath(); g.arc(tx, ty, 4 * s, 0, Math.PI * 2); g.fill();
+  }
+  /** Thuyền ba lá có người quen cầm lái, mình ngồi thụp phía trước. */
+  private drawBoat(g: OffscreenCanvasRenderingContext2D, x: number, y: number, s: number, sack: boolean, night: number) {
+    const t = this.elapsed, tilt = -0.05 + Math.sin(t * 2.6) * 0.015;
+    g.strokeStyle = `rgba(225,238,245,${(0.5 - night * 0.2).toFixed(2)})`; g.lineCap = 'round';
+    for (let i = 0; i < 7; i++) { const u = (t * 1.5 + i / 7) % 1; g.lineWidth = (3.4 - 2.6 * u) * s; g.beginPath(); g.moveTo(x - (92 + u * 250) * s, y + (6 + u * 13) * s); g.lineTo(x - (118 + u * 300) * s, y + (7 + u * 15) * s); g.stroke(); }
+    g.save(); g.translate(x, y); g.rotate(tilt);
+    g.strokeStyle = '#30383c'; g.lineWidth = 5 * s; g.beginPath(); g.moveTo(-84 * s, -26 * s); g.lineTo(-108 * s, 9 * s); g.stroke();
+    g.fillStyle = '#23292c'; g.fillRect(-98 * s, -36 * s, 20 * s, 15 * s);
+    if (sack) { g.fillStyle = rgba(mixRgb([176, 160, 120], [34, 38, 44], night * 0.6)); g.beginPath(); g.ellipse(-4 * s, -17 * s, 24 * s, 15 * s, 0, 0, Math.PI * 2); g.fill(); }
+    const man = (px: number, lean: number, cloth: string, crouch: number) => {
+      const hx = px + lean * 34 * s, hy = (-62 + crouch) * s;
+      g.strokeStyle = cloth; g.lineWidth = 18 * s; g.beginPath(); g.moveTo(px, -13 * s); g.lineTo(hx, hy + 17 * s); g.stroke();
+      g.fillStyle = '#8a6a52'; g.beginPath(); g.arc(hx + 3 * s, hy, 9.5 * s, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#c2ab74'; g.beginPath(); g.moveTo(hx - 18 * s, hy - 2 * s); g.lineTo(hx + 3 * s, hy - 19 * s); g.lineTo(hx + 24 * s, hy - 1 * s); g.closePath(); g.fill(); return [hx, hy] as const;
+    };
+    const [ax, ay] = man(-54 * s, 0.1, '#3a4a50', 0); g.strokeStyle = '#32424a'; g.lineWidth = 7 * s; g.beginPath(); g.moveTo(ax, ay + 20 * s); g.lineTo(-84 * s, -30 * s); g.stroke();
+    man(42 * s, 0.35, '#5a4a39', 14);
+    g.fillStyle = '#4c3a2a'; g.beginPath(); g.moveTo(-92 * s, -18 * s); g.quadraticCurveTo(0, -6 * s, 108 * s, -27 * s); g.quadraticCurveTo(82 * s, 11 * s, 48 * s, 12 * s); g.lineTo(-74 * s, 12 * s); g.closePath(); g.fill();
+    g.strokeStyle = rgba(night > 0.55 ? [120, 145, 175] : [205, 165, 110], 0.7); g.lineWidth = 2.4 * s; g.beginPath(); g.moveTo(-92 * s, -18 * s); g.quadraticCurveTo(0, -6 * s, 108 * s, -27 * s); g.stroke();
+    g.restore();
   }
 
   private draw(dt: number) {
@@ -194,7 +292,7 @@ export class RideScene {
     // 4. Rặng cây ven hồ chi tiết (dừa quạt tán, tán lá nhiều cụm, hoặc thông tầng)
     const farSpan = W + 280;
     const isTropical = this.info.map.biomeId === 'SEAsiaMekong' || this.info.map.biomeId === 'TropicalCoralReef' || this.info.map.biomeId === 'AmazonCongo' || this.info.map.biomeId === 'MangroveEstuary';
-    for (const tr of this.farTrees) {
+    for (const tr of this.info.escape?.kind === 'boat' ? [] : this.farTrees) { // thuyền ra giữa hồ thì không có cây che
       const tx = ((tr.x - this.distScroll * 0.34) % farSpan + farSpan) % farSpan - 120;
       const ty = roadTopY - 4 * s;
       const th = tr.h * s * (isArctic ? 0.85 : 1.08);
@@ -272,10 +370,13 @@ export class RideScene {
     }
 
     // 6. Vẽ chiếc xe máy + Cần thủ cầm lái + Bao cần câu cột sau yên!
+    if (this.info.escape) this.drawEscape(g, this.info.escape, W, s, roadTopY, roadBotY, horY, night, golden, dt);
+    else {
     const bikeX = W * (0.35 + (this.finishing ? this.finishT * 0.08 : Math.sin(this.elapsed * 0.9) * 0.015));
     const bounce = Math.sin(this.elapsed * 19) * 2.2 * s * this.speed01 + Math.sin(this.elapsed * 7) * 1.1 * s;
     const bikeY = roadTopY + (roadBotY - roadTopY) * 0.50 + bounce;
     this.drawMotorbikeAndRider(g, bikeX, bikeY, s * 1.18, night, golden, dt);
+    }
 
     // 7. Hàng cây tiền cảnh lướt nhanh tạo cảm giác tốc độ (motion-blurred silhouettes)
     const nearSpan = W + 520;
@@ -319,7 +420,7 @@ export class RideScene {
     g.fillRect(0, 0, W, H);
   }
 
-  private drawMotorbikeAndRider(g: OffscreenCanvasRenderingContext2D, bx: number, by: number, s: number, night: number, golden: number, dt: number) {
+  private drawMotorbikeAndRider(g: OffscreenCanvasRenderingContext2D, bx: number, by: number, s: number, night: number, golden: number, dt: number, wheelie = 0, sack = false) {
     // Sinh bụi đường & khói ống pô sau bánh xe
     if (this.speed01 > 0.08 && Math.random() < 0.75) {
       this.dust.push({
@@ -364,6 +465,8 @@ export class RideScene {
     g.save();
     g.translate(bx, by);
     g.rotate(this.finishing ? 0.045 * Math.sin(Math.min(1, this.finishT / 0.8) * Math.PI) : -0.02 * this.speed01);
+    if (wheelie) { g.translate(-44 * s, 0); g.rotate(-wheelie); g.translate(44 * s, 0); } // bốc đầu lúc rồ ga
+    if (sack) { g.fillStyle = rgba(mixRgb([176, 160, 120], [34, 38, 44], night * 0.6)); g.beginPath(); g.ellipse(-56 * s, -47 * s, 26 * s, 17 * s, -0.25, 0, Math.PI * 2); g.fill(); g.strokeStyle = '#6f6448'; g.lineWidth = 2.6 * s; g.beginPath(); g.moveTo(-66 * s, -60 * s); g.lineTo(-50 * s, -31 * s); g.stroke(); }
 
     const drawWheel = (wx: number, wy: number) => {
       g.fillStyle = '#0f1215';
