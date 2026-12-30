@@ -18,8 +18,8 @@ export interface Panel { title: string; body: string; tone?: 'bad' | 'good' | 'p
 export interface TripHost {
   world: WorldSceneBuilder; angler: NarakaAnglerController; guards: PatrolGuardSystem; prog: Progression; physics: FishingPhysicsEngine; eco: EcoWeatherEngine; fish: TwoTierFishSystem; scene: THREE.Scene;
   mapId: () => string; toast: (m: string, k?: EventKind, sec?: number) => void; panel: (p: Panel) => void; sound: (k: 'coin' | 'grab' | 'free' | 'throw' | 'land' | 'pick' | 'tug' | 'fall' | 'zap' | 'hiss' | 'voice' | 'radio') => void;
-  loadoutChanged: () => void; openMap: () => void; reload: () => void; /** Xếp lại người gác theo độ nóng mới mà không tải lại bản đồ. */ regroup: () => void;
-  maps: MapManifestRecord[]; fishName: (id: string) => string; travel: (m: MapManifestRecord) => void;
+  loadoutChanged: () => void; reload: () => void; /** Xếp lại người gác theo độ nóng mới mà không tải lại bản đồ. */ regroup: () => void;
+  maps: MapManifestRecord[]; fishName: (id: string) => string; travel: (m: MapManifestRecord) => void; /** Về màn hình chính, chọn sẵn hồ `m` nếu có. */ lobby: (m?: MapManifestRecord) => void;
   /** Tiếng xe nổ tại chỗ, 0 là tắt máy. */ engine: (rev: number) => void;
   /** Chiếu đoạn tẩu thoát, xong hoặc bấm bỏ qua thì trả về. */ clip: (c: GetawayInfo) => Promise<void>;
 }
@@ -269,12 +269,12 @@ export class Trip {
     const { prog } = this.h, maps = this.h.maps, fresh = prog.openMaps(maps, info.fish ? (unseen ? 2 : 1) : 0), left = prog.waitingMaps(maps).length;
     await this.h.clip(info);
     if (coin) this.h.sound('coin');
-    const stay: PanelButton[] = [{ label: 'Quay lại đây câu tiếp', act: () => {} }, { label: 'Về bến đầu', act: () => this.home(), dim: true }, { label: 'Đổi hồ khác', act: () => this.h.openMap(), dim: true }];
-    if (!fresh.length) { this.h.panel({ ...sum, buttons: stay }); return; }
+    const lobby = (m?: MapManifestRecord): PanelButton => ({ label: 'Về màn hình chính', act: () => this.h.lobby(m) }), stay: PanelButton = { label: 'Quay lại đây câu tiếp', act: () => {}, dim: true };
+    if (!fresh.length) { this.h.panel({ ...sum, buttons: [lobby(), stay] }); return; }
     const first = fresh[0];
     this.h.panel({ ...sum, buttons: [{ label: fresh.length > 1 ? 'Xem 2 hồ mới mở khoá' : 'Xem hồ mới mở khoá', act: () => this.h.panel({
       title: fresh.length > 1 ? 'Mở khoá 2 hồ mới' : 'Mở khoá hồ mới', tone: 'good', body: `<p>${fresh.length > 1 ? 'Cả chuyến không ai thấy mặt nên được chỉ tới hai chỗ:' : 'Mang được cá ra, có người chỉ thêm chỗ câu:'}</p><ul>${fresh.map(m => `<li><b>${m.displayNameVI}</b>, ${m.country}</li>`).join('')}</ul>${left ? `<p>Còn ${left} hồ đủ cấp đang chờ. Mỗi chuyến mang cá ra được mở 1 hồ, không bị ai thấy thì 2 hồ.</p>` : ''}`,
-      buttons: [{ label: `Tới ngay ${first.displayNameVI}`, act: () => this.h.travel(first) }, { label: 'Chọn trên bản đồ', act: () => this.h.openMap(), dim: true }, { label: 'Quay lại đây câu tiếp', act: () => {}, dim: true }]
+      buttons: [lobby(first), { label: `Tới ngay ${first.displayNameVI}`, act: () => this.h.travel(first), dim: true }, stay]
     }) }] });
   }
   /** Phần chung của bảng tổng kết: cá đã bán, chuyến kéo dài bao lâu, được bao nhiêu kinh nghiệm. */

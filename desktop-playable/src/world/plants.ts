@@ -128,6 +128,7 @@ export function foliageMaterial(kind: LeafKind, color: number, sway: number): TH
         float flutter = sin(uWind.x * 4.8 + position.x * 5.2 + position.z * 4.7 + ip.x) * ${kind === 'grass' ? '0.015 * position.y' : '0.025'} * uWind.y;
         transformed.x += (sin(ph) + 0.35 * sin(ph * 2.7 + position.x * 2.0)) * bendK + flutter;
         transformed.z += cos(ph * 0.83) * bendK * 0.7 - flutter * 0.6;
+        ${kind === 'grass' ? '// Bụi cỏ sát ống kính thì thu nhỏ lại, kẻo một cọng cỏ che nửa màn hình\n        transformed *= smoothstep(0.75, 1.5, distance((modelMatrix * vec4(ip, 1.0)).xz, cameraPosition.xz));' : ''}
         vLeafTip = ${kind === 'grass' ? 'clamp(position.y * 2.4, 0.0, 1.0)' : '1.0'};`);
     // Mặt sau lá giữ pháp tuyến hướng ra tán + ánh sáng nắng xuyên qua lá xanh ấm (Subsurface Translucency)
     sh.fragmentShader = sh.fragmentShader

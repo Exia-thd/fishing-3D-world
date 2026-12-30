@@ -6,7 +6,7 @@ Bản chính là `desktop-playable` (Three.js + Electron). Bản Unity trong `As
 
 ## Chơi
 
-Mở `release-win-x64\v8.6.1\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
+Mở `release-win-x64\v8.6.2\AbyssalHorizon3D-win32-x64\AbyssalHorizon3D.exe`. Tiến trình được lưu tự động trong thư mục dữ liệu của người dùng.
 
 ## Một chuyến câu trộm
 
@@ -16,7 +16,7 @@ Vào bờ, câu, rồi mang cá ra một trong bốn lối thoát mới bán đ�
 - **Trốn:** khuất mắt họ, chạy thêm một đoạn rồi mới chui vào ống cống, gầm sàn, thuyền úp, hoặc cúi trong bụi rậm. Có người lục thì giữ `Space` nín thở.
 - **Drone** soi dọc bờ, ban đêm thấy thân nhiệt xuyên bụi rậm; mái che, tán cây và lặn thì nó không thấy. **Ca nô** không vào được chỗ cạn.
 - **Bị níu áo** thì đập `E` để giằng ra, mỗi chuyến một lần. Giằng được thì người gác ngã, chậm tay thì bị ghì xuống. Quẳng bao cá (`Z`) giữ chân người đuổi, ném đá (`R`) dụ họ đi chỗ khác.
-- **Tẩu thoát:** giữ `E` ở lối thoát (xe máy thì leo lên nổ máy) tới khi đếm xong. Bị thấy từ xa thì đếm chậm nửa, người gác áp sát dưới 10 m thì đứng đếm. Thoát được là xem đoạn chạy thoát, tổng kết bữa câu, rồi mở hồ mới.
+- **Tẩu thoát:** giữ `E` ở lối thoát (xe máy thì leo lên nổ máy) tới khi đếm xong. Bị thấy từ xa thì đếm chậm nửa, người gác áp sát dưới 10 m thì đứng đếm. Thoát được là xem đoạn chạy thoát, tổng kết bữa câu, mở hồ mới, rồi về màn hình chính.
 - **Mở hồ mới:** lên cấp thì hồ vào danh sách chờ; mỗi chuyến mang được cá ra mở 1 hồ, cả chuyến không ai thấy thì 2 hồ.
 - **Mỗi đêm một chỉ tiêu** (18:00 tới 6:00, giờ trong game). Hụt thì nợ, hụt hai đêm liền bị giữ một bộ cần, ba đêm liền vào màn phạt: lao động công ích hoặc chuyến trả nợ. Không bao giờ mất cấp, sổ cá, bản đồ hay đồ đã mua. Không thích thì bật "Câu thong thả" trong Cài đặt.
 

@@ -11,6 +11,7 @@ import { PostPipeline } from './world/postProcess';
 import { NarakaAnglerController } from './character/anglerController';
 import { characterOf, CHARACTERS, isCharacter } from './character/characters';
 import { unlockText } from './ui/people';
+import { version } from '../package.json';
 import { WeatherFx } from './world/weatherFx';
 import { Footprints } from './world/footprints';
 import { LiveScopeSonar, SONAR_LABEL, SonarInput } from './sonar/liveScopeSonar';
@@ -69,8 +70,8 @@ async function bootstrap() {
     world, angler, guards, prog, physics, eco, fish: fishSys, scene, mapId: () => current.mapId,
     toast: (m, k, sec) => hud.toast(m, k, sec), panel: p => showPanel(p),
     sound: k => ({ coin: () => audio.playCoin(), grab: () => audio.playGrab(), free: () => audio.playFree(), throw: () => audio.playThrow(), land: () => audio.playSplash(0.5), pick: () => audio.playPick(), tug: () => audio.playTug(), fall: () => audio.playFall(), zap: () => audio.playZap(), hiss: () => audio.playHiss(), voice: () => audio.playVoice(), radio: () => audio.playRadio() })[k](),
-    loadoutChanged: () => applyLoadouts(physics, prog.state), openMap: () => openMenu('maps'), reload: () => void travel(current), regroup: () => void guards.spawnForMap(heatNow(), Math.random(), angler.root.position.clone()),
-    maps, fishName: id => species.find(q => q.id === id)?.commonNameVI ?? 'Cá lạ', travel: m => void travel(m), engine: rev => audio.updateBike(rev > 0 ? 0.3 : 0, rev),
+    loadoutChanged: () => applyLoadouts(physics, prog.state), reload: () => void travel(current), regroup: () => void guards.spawnForMap(heatNow(), Math.random(), angler.root.position.clone()),
+    maps, fishName: id => species.find(q => q.id === id)?.commonNameVI ?? 'Cá lạ', travel: m => void travel(m), lobby: m => { angler.resetPosition(); if (m) selectedMap = m; backToTitle(); }, engine: rev => audio.updateBike(rev > 0 ? 0.3 : 0, rev),
     clip: c => new Promise<void>(done => {
       clearInput(); audio.silence();
       const foot = c.kind === 'path' || c.kind === 'duct';
@@ -711,7 +712,7 @@ async function bootstrap() {
     const openMapsCount = maps.filter(m => prog.canVisit(m, maps)).length;
     t.innerHTML = `
       <div class="title-top">
-        <div class="title-meta"><span>v8.5.0</span><span>Cấp ${prog.state.level}</span><b>${formatVnd(prog.state.cashVnd)}</b><span>Đồ hoạ: ${qualLabel[cfg.quality]}</span></div>
+        <div class="title-meta"><span>v${version}</span><span>Cấp ${prog.state.level}</span><b>${formatVnd(prog.state.cashVnd)}</b><span>Đồ hoạ: ${qualLabel[cfg.quality]}</span></div>
         <button data-t="settings" title="Mở cài đặt (O)">⚙ Cài đặt<kbd>O</kbd></button>
         <button data-t="fs" title="Toàn màn hình (F11)">${fs ? '🗗 Cửa sổ' : '⛶ Toàn màn hình'}</button>
         <button data-t="mute" title="Bật/tắt âm thanh">${cfg.volume > 0 ? '🔊' : '🔇'}</button>

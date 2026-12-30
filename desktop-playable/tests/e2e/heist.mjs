@@ -9,7 +9,7 @@ ok('18 giờ là mở đêm mới', await ev(() => __g.prog.state.night.active &
 // thoát bằng lối thoát thì mới bán được
 await ev(() => { const G = __g, e = G.world.layout.exits[0]; G.prog.state.basket = G.fishOf(3, 4); G.put(e.x, e.z); }); await sleep(200); await shot('exit');
 const c0 = await ev(() => __g.prog.state.cashVnd); await g.keyboard.down('KeyE'); ok('giữ E thoát', await until(() => document.querySelector('#h-panel.on'), 15000)); await g.keyboard.up('KeyE'); await sleep(150); await shot('sold');
-ok('bán được và tính chỉ tiêu', await ev(c => { const s = __g.prog.state; return s.cashVnd === c + 1200000 && s.night.delivered === 1200000 && !s.basket.length; }, c0)); await pick(1);
+ok('bán được và tính chỉ tiêu', await ev(c => { const s = __g.prog.state; return s.cashVnd === c + 1200000 && s.night.delivered === 1200000 && !s.basket.length; }, c0)); await pick(2);
 ok('bán xong đứng nguyên chỗ', await ev(() => { const p = __g.angler.root.position; return __g.world.layout.exits.some(e => Math.hypot(e.x - p.x, e.z - p.z) < 4); }));
 // hốc giấu cá
 await ev(() => { const G = __g, s = G.world.layout.stashes[0]; G.prog.state.basket = G.fishOf(2, 3); G.put(s.x, s.z); }); await sleep(150); await key('KeyE'); await sleep(120); const hid = await ev(() => __g.prog.state.basket.length); await key('KeyE'); await sleep(120); ok('giấu rồi lấy lại cá', hid === 0 && await ev(() => __g.prog.state.basket.length === 2));
@@ -44,7 +44,7 @@ for (let i = 0; i < 12; i++) { await ev(() => { const G = __g, t = G.trip.trash[
 await ev(() => __g.keys.clear()); ok('nhặt đủ thì sạch nợ, trả cần', await ev(() => { const s = __g.prog.state; return s.debt === 0 && s.heldSlot === -1 && s.penalty === '' && s.misses === 0; })); await pick(1);
 // chuyến trả nợ
 await ev(() => { const s = __g.prog.state; s.debt = 5e6; s.penalty = 'choose'; __g.penaltyPanel(); }); await pick(2); await until(() => __g.ready() && __g.trip.heist, 20000); await sleep(400); ok('trả nợ: vùng nóng nhất, đồ cơ bản', await ev(() => __g.trip.heist.targetKg >= 2 && __g.guards.guards.length === __g.guards.tune.wide + 2 && Math.abs(__g.physics.slots[0].rod.maxLoadKg - 9) < 60)); await shot('heist');
-await ev(() => { const G = __g, i = [0, 1, 2, 3].find(k => k !== G.guards.watchedExit), e = G.world.layout.exits[i]; G.freeze(true); G.prog.state.basket = G.fishOf(1, 20); G.put(e.x, e.z); G.keys.add('KeyE'); }); await until(() => document.querySelector('#h-panel.on'), 15000); await ev(() => __g.keys.clear()); ok('mang cá lớn ra: sạch nợ và có thưởng', await ev(() => __g.prog.state.debt === 0 && __g.prog.state.penalty === '')); await pick(1);
+await ev(() => { const G = __g, i = [0, 1, 2, 3].find(k => k !== G.guards.watchedExit), e = G.world.layout.exits[i]; G.freeze(true); G.prog.state.basket = G.fishOf(1, 20); G.put(e.x, e.z); G.keys.add('KeyE'); }); await until(() => document.querySelector('#h-panel.on'), 15000); await ev(() => __g.keys.clear()); ok('mang cá lớn ra: sạch nợ và có thưởng', await ev(() => __g.prog.state.debt === 0 && __g.prog.state.penalty === '')); await pick(2);
 // tắt game giữa lúc bị rượt
 ok('bỏ chạy giữa chừng thì vùng nóng thêm', await ev(async () => { const G = __g; G.prog.state.heat = {}; G.prog.setHunted('MAP_001'); await G.loadMap(G.maps[0]); return G.prog.heatOf('MAP_001') === 1 && G.prog.state.hunted === ''; }));
 await g.keyboard.press('KeyM'); await sleep(500); await shot('map'); await g.keyboard.press('Escape');

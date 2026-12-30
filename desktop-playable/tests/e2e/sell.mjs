@@ -16,7 +16,7 @@ for (const [diff, seen] of [[0, false], [2, true]]) {
   const r = await g.evaluate(() => ({ body: [...document.querySelectorAll('#h-panel li')].map(q => q.textContent), cash: __g.prog.state.cashVnd, hud: document.getElementById('h-cash').textContent, quota: document.getElementById('h-quota-v').textContent }));
   console.log(diff, bag, JSON.stringify(r)); const got = r.cash - before.cash;
   ok(num(bag.split('được')[1]) === got, `giỏ ghi đúng tiền nhận ${got}`); ok(r.body[0].replace(/\D/g, '').includes(String(got)), 'bảng ghi đúng'); ok(num(r.hud) === r.cash, 'tiền góc màn hình đã cập nhật'); ok(r.quota.startsWith(((467200 + got) / 1000).toFixed(0)), 'thanh chỉ tiêu đã cập nhật');
-  await g.click('#h-panel [data-i="0"]'); await sleep(2500);
+  await g.click('#h-panel [data-i="1"]'); await sleep(2500);
   const a = await g.evaluate(p => { const q = __g.angler.root.position, d = v => Math.hypot(v.x - q.x, v.z - q.z), W = __g.guards.watchedExit, e = __g.world.layout.exits[W]; return { move: Math.hypot(q.x - p[0], q.z - p[2]), loads: __loads, ride: __g.ride.isOpen, n: __g.guards.guards.length, near: Math.min(...__g.guards.guards.map(k => d(k.root.position))), watch: e ? d(e) : 99, heat: __g.prog.heatOf('MAP_102'), state: __g.guards.globalState }; }, pos);
   console.log(JSON.stringify(a)); ok(a.move < 0.5, 'đứng nguyên chỗ'); ok(a.loads === 0 && !a.ride, 'không tải lại map'); ok(a.near > 15, 'không có người gác sát bên'); ok(a.heat === (seen ? 1 : 0) && a.watch > 20 && a.state === 'Patrol', 'độ nóng và người canh đúng');
 }

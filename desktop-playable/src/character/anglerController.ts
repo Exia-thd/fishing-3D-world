@@ -193,7 +193,9 @@ export class NarakaAnglerController {
     this.pivot.copy(this.root.position).add(new THREE.Vector3(0, 1.55, 0));
   }
 
-  private leaveAll() { const ro = this.skiff?.obj.getObjectByName('restOar'); if (ro) ro.visible = true; this.skiffOar.visible = false; this.grip = null; this.swimming = this.diving = this.exhausted = this.frozen = this.hush = false; this.hidden = null; this.skiff = null; this.bike = null; this.breath01 = 1; this.boostT = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.setBody(true); }
+  private leaveAll() { const ro = this.skiff?.obj.getObjectByName('restOar'); if (ro) ro.visible = true; this.skiffOar.visible = false; this.grip = null; this.swimming = this.diving = this.exhausted = this.frozen = this.hush = false; this.hidden = null; this.skiff = null; this.bike = null; this.breath01 = 1; this.boostT = 0; if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; } this.setBody(true); this.standUp(); }
+  /** Bỏ ngay tư thế ngồi hoặc bơi: màn hình chính và lúc tạm dừng không chạy `animate` nên không tự trả về được. */
+  private standUp() { const h = this.human; if (!h) return; h.root.rotation.x = 0; h.root.position.y = h.root.position.z = 0; h.play('idle', 1, 0); h.update(0.01); }
   private setBody(on: boolean) { if (this.human) this.human.root.visible = on; }
   private putAway() { if (this.physics.phase !== 'Idle') this.physics.resetToIdle(); if (!this.rodStashed) { this.rodStashed = true; this.stashedBySwim = true; } }
 
@@ -211,7 +213,7 @@ export class NarakaAnglerController {
   /** Xuống xe, đứng lại đúng chỗ trước khi leo lên. */
   public leaveBike() {
     const b = this.bike; if (!b) return;
-    this.bike = null; this.root.position.copy(b.back);
+    this.bike = null; this.root.position.copy(b.back); this.standUp();
     if (this.stashedBySwim) { this.stashedBySwim = false; this.rodStashed = false; }
   }
   private tickBike(dt: number, look: { x: number; y: number }, mouse: MouseState) {

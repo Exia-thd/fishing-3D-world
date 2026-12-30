@@ -32,7 +32,7 @@ const basket = await g.evaluate(() => __g.prog.state.basket.length);
 // Cá chỉ bán được ở lối thoát: tới đó rồi giữ E
 await g.evaluate(() => { const G = __g, e = G.world.layout.exits[0]; G.angler.root.position.set(e.x, G.world.sampleSurfaceWithRocks(e.x, e.z), e.z); }); await sleep(400);
 const c0 = await g.evaluate(() => __g.prog.state.cashVnd); await g.keyboard.down('KeyE'); await g.waitForFunction(() => document.querySelector('#h-panel.on'), { timeout: 15000 }).catch(() => {}); await g.keyboard.up('KeyE'); await shot('sold'); const c1 = await g.evaluate(() => __g.prog.state.cashVnd);
-await g.click('#h-panel button'); await sleep(300);
+await g.click('#h-panel [data-i="1"]'); await sleep(300);
 for (const [k, n] of [['KeyB', 'shop'], ['KeyM', 'maps'], ['KeyH', 'log'], ['KeyO', 'settings']]) { await g.keyboard.press(k); await sleep(250); await shot(n); }
 await g.click('[data-v=pause]'); await sleep(200); await shot('pause');
 const t1 = await g.evaluate(() => __g.eco.timeOfDay); await sleep(700); const t2 = await g.evaluate(() => __g.eco.timeOfDay);
