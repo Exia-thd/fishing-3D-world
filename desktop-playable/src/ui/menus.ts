@@ -4,13 +4,14 @@ import type { FishingPhysicsEngine } from '../physics/fishingPhysics';
 import { freshSave, SaveData, SaveStore } from '../save/saveStore';
 import { peoplePage } from './people';
 import { formatVnd, Progression } from '../progress/progression';
+import { version } from '../../package.json';
 import { LURE_SHOP, MAX_TIER, OPEN_MAPS, requiredLevel, UPGRADE_LABEL, UpgradeKind, upgradePrice } from '../progress/catalog';
 import { DIFFICULTIES, perkLevel, perkPrice, PERKS } from '../progress/perks';
 import { esc } from './hud';
 import { LEGEND } from './paperMap';
 
 export type Tab = 'none' | 'pause' | 'maps' | 'shop' | 'people' | 'skills' | 'log' | 'settings' | 'controls';
-const TABS: [Tab, string, string][] = [['pause', 'Hệ thống', 'Esc'], ['maps', 'Bản đồ', 'M'], ['shop', 'Cửa hàng', 'B'], ['people', 'Nhân vật', 'P'], ['skills', 'Nâng cấp', 'N'], ['log', 'Sổ cá', 'F'], ['settings', 'Cài đặt', 'O'], ['controls', 'Điều khiển', 'H']];
+const TABS: [Tab, string, string][] = [['pause', 'Hệ thống', 'Esc'], ['maps', 'Bản đồ', 'M'], ['shop', 'Cửa hàng', 'B'], ['people', 'Nhân vật', 'P'], ['skills', 'Nâng cấp', 'N'], ['log', 'Sổ cá', 'H'], ['settings', 'Cài đặt', 'O'], ['controls', 'Điều khiển', '']];
 const TITLE_TABS: [Tab, string, string][] = [['pause', 'Hệ thống', 'Esc'], ['maps', 'Bản đồ', 'M'], ['people', 'Nhân vật', 'P'], ['settings', 'Cài đặt', 'O'], ['controls', 'Điều khiển', 'H']];
 
 const MOVE_CONTROLS: [string, string][] = [
@@ -32,7 +33,8 @@ const FISH_CONTROLS: [string, string][] = [
   ['U', 'Nhìn dưới nước theo mồi'],
   ['L / V / K', 'Sonar: bật tắt, đổi chế độ, khoá chỗ'],
   ['` / Q', 'Khoá góc nhìn mồi, đánh dấu chỗ ném'],
-  ['J / H / F11', 'Ẩn hiện nhiệm vụ / bảng phím / toàn màn hình']
+  ['H', 'Mở sổ cá'],
+  ['J / I / F11', 'Ẩn hiện nhiệm vụ / bảng phím / toàn màn hình']
 ];
 
 const QUALITY_INFO: Record<SaveData['settings']['quality'], string> = {
@@ -106,7 +108,7 @@ export class Menus {
       : this.controls();
     const tabs = this.titleMode ? TITLE_TABS : TABS;
     const closeLabel = this.titleMode ? 'Quay lại sảnh' : 'Câu tiếp';
-    this.root.innerHTML = `<div class="menu ${this.titleMode ? 'title-overlay' : ''}"><nav>${tabs.map(([t, l, k]) => `<button data-a="tab" data-v="${t}" class="${t === this.tab ? 'act' : ''}">${l}<kbd>${k}</kbd></button>`).join('')}<span class="grow"></span><b class="cash">${formatVnd(this.h.prog.state.cashVnd)}</b>${this.h.quitApp ? `<button data-a="askquit" class="nav-quit" title="Thoát game">⏻ Thoát</button>` : ''}<button data-a="resume" class="primary">${closeLabel}</button></nav><div class="scroll">${body}</div></div>${quitModal}`;
+    this.root.innerHTML = `<div class="menu ${this.titleMode ? 'title-overlay' : ''}"><nav>${tabs.map(([t, l, k]) => `<button data-a="tab" data-v="${t}" class="${t === this.tab ? 'act' : ''}">${l}${k ? `<kbd>${k}</kbd>` : ''}</button>`).join('')}<span class="grow"></span><b class="cash">${formatVnd(this.h.prog.state.cashVnd)}</b>${this.h.quitApp ? `<button data-a="askquit" class="nav-quit" title="Thoát game">⏻ Thoát</button>` : ''}<button data-a="resume" class="primary">${closeLabel}</button></nav><div class="scroll">${body}</div></div>${quitModal}`;
     const c = this.root.querySelector('canvas.chart') as HTMLCanvasElement | null; if (c && !this.titleMode) this.h.chart(c);
     if (same) this.root.querySelector('.scroll')!.scrollTop = old;
   }
@@ -130,7 +132,7 @@ export class Menus {
     const rail = `<aside class="nk-rail">
       <div class="nk-brand">
         <img src="./favicon.png" class="nk-ico" alt="" />
-        <div><span>HỆ THỐNG</span><small>CÂU TRỘM CÁ 3D · v8.5.0</small></div>
+        <div><span>HỆ THỐNG</span><small>CÂU TRỘM CÁ 3D · v${version}</small></div>
       </div>
       <div class="nk-list">
         ${btn('resume', '', this.titleMode ? 'QUAY LẠI SẢNH' : 'TIẾP TỤC CÂU', this.titleMode ? 'Tiếp tục chọn nhân vật & hồ câu' : 'Đóng menu và câu tiếp', 'Esc', 'nk-primary')}
@@ -138,9 +140,9 @@ export class Menus {
         ${this.titleMode ? '' : btn('tab', 'shop', 'CỬA HÀNG & MỒI CÂU', `Đang có ${formatVnd(s.cashVnd)}`, 'B')}
         ${btn('tab', 'people', 'NHÂN VẬT', 'Đổi nhân vật & xem kỹ năng riêng', 'P')}
         ${this.titleMode ? '' : btn('tab', 'skills', 'NÂNG CẤP & MỨC KHÓ', `Cấp ${s.level} · Nâng cấp bản thân`, 'N')}
-        ${this.titleMode ? '' : btn('tab', 'log', 'SỔ CÁ', `${Object.keys(s.records).length}/${this.h.species.length} loài đã câu`, 'F')}
+        ${this.titleMode ? '' : btn('tab', 'log', 'SỔ CÁ', `${Object.keys(s.records).length}/${this.h.species.length} loài đã câu`, 'H')}
         ${btn('tab', 'settings', 'CÀI ĐẶT', 'Đồ hoạ, Toàn màn hình, Âm thanh, Chuột', 'O')}
-        ${btn('tab', 'controls', 'HƯỚNG DẪN ĐIỀU KHIỂN', 'Xem toàn bộ phím tắt câu cá & lẩn trốn', 'H')}
+        ${btn('tab', 'controls', 'HƯỚNG DẪN ĐIỀU KHIỂN', 'Xem toàn bộ phím tắt câu cá & lẩn trốn', this.titleMode ? 'H' : '')}
         <div class="nk-sep"></div>
         ${!this.titleMode && this.h.backToTitle ? btn('title', '', 'VỀ SẢNH CHÍNH', lk ? lk : 'Chọn lại nhân vật, bản đồ & độ khó', '', 'nk-lobby', !!lk) : ''}
         ${this.h.quitApp ? btn('askquit', '', '⏻ THOÁT GAME', 'Lưu tự động và thoát về Desktop', '', 'nk-quit') : ''}
@@ -257,7 +259,7 @@ export class Menus {
         ${chk('cameraOnlyLockOn', 'Khoá góc nhìn theo phao / cá khi bật phím `')}
         ${chk('hintsAlways', 'Luôn hiện chỉ dẫn phím và bảng thông số')}
         ${chk('miniMap', 'Hiện bản đồ tròn ở góc phải màn hình')}
-        ${chk('quickKeys', 'Hiện bảng phím nhanh bên phải màn hình (phím H)')}
+        ${chk('quickKeys', 'Hiện bảng phím nhanh bên phải màn hình (phím I)')}
         ${chk('juice', 'Khựng hình lúc đóng lưỡi, quay chậm khi cá lớn nhảy')}
         ${chk('freeRoam', 'Đi tự do mọi bản đồ (bỏ qua yêu cầu cấp)')}
         ${chk('relaxed', 'Câu thong thả: không chỉ tiêu đêm, không nợ, bị bắt chỉ mất cá')}

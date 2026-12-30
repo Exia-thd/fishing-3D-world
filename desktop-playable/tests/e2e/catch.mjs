@@ -33,7 +33,7 @@ const basket = await g.evaluate(() => __g.prog.state.basket.length);
 await g.evaluate(() => { const G = __g, e = G.world.layout.exits[0]; G.angler.root.position.set(e.x, G.world.sampleSurfaceWithRocks(e.x, e.z), e.z); }); await sleep(400);
 const c0 = await g.evaluate(() => __g.prog.state.cashVnd); await g.keyboard.down('KeyE'); await g.waitForFunction(() => document.querySelector('#h-panel.on'), { timeout: 15000 }).catch(() => {}); await g.keyboard.up('KeyE'); await shot('sold'); const c1 = await g.evaluate(() => __g.prog.state.cashVnd);
 await g.click('#h-panel button'); await sleep(300);
-for (const [k, n] of [['KeyB', 'shop'], ['KeyM', 'maps'], ['KeyF', 'log'], ['KeyO', 'settings']]) { await g.keyboard.press(k); await sleep(250); await shot(n); }
+for (const [k, n] of [['KeyB', 'shop'], ['KeyM', 'maps'], ['KeyH', 'log'], ['KeyO', 'settings']]) { await g.keyboard.press(k); await sleep(250); await shot(n); }
 await g.click('[data-v=pause]'); await sleep(200); await shot('pause');
 const t1 = await g.evaluate(() => __g.eco.timeOfDay); await sleep(700); const t2 = await g.evaluate(() => __g.eco.timeOfDay);
 await g.click('[data-a=resume]'); await sleep(200);

@@ -436,7 +436,7 @@ async function bootstrap() {
   window.addEventListener('blur', clearInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { clearInput(); store.flush(); } });
   let onTitleKey = (_code: string) => {};
-  const TAB_KEYS: Record<string, Tab> = { KeyM: 'maps', KeyB: 'shop', Tab: 'shop', KeyN: 'skills', KeyF: 'log', KeyO: 'settings', KeyP: 'people' };
+  const TAB_KEYS: Record<string, Tab> = { KeyM: 'maps', KeyB: 'shop', Tab: 'shop', KeyN: 'skills', KeyH: 'log', KeyO: 'settings', KeyP: 'people' };
   window.addEventListener('keydown', e => {
     if (['Tab', 'Space', 'AltLeft', 'AltRight'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
@@ -457,7 +457,7 @@ async function bootstrap() {
       case 'BracketLeft': sonar.adjustRange(-15); break;
       case 'BracketRight': sonar.adjustRange(15); break;
       case 'KeyJ': hud.showQuests = !hud.showQuests; break;
-      case 'KeyH': cfg.quickKeys = !cfg.quickKeys; prog.saveSettings(); break;
+      case 'KeyI': cfg.quickKeys = !cfg.quickKeys; prog.saveSettings(); break;
       case 'KeyU': angler.underwaterToggle = !angler.underwaterToggle; break;
       case 'Backquote': angler.lockOnEnabled = !angler.lockOnEnabled; break;
       case 'KeyQ': angler.markCastSpot(); break;
